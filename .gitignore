@@ -2,6 +2,8 @@
 .DS_Store
 Thumbs.db
 slm_project_map.md
+slm_debug.dSYM
+slm_debug
 
 # Editor configs
 .vscode/
