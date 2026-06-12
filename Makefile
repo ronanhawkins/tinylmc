@@ -1,15 +1,10 @@
 CC = gcc
-CFLAGS = -Wall -Wextra -O2
+SRCS = $(shell find src -name '*.c')
+DEBUG_FLAGS = -g -Wall -Wextra -fsanitize=address
+RELEASE_FLAGS = -O2 -Wall
 
-TARGET = slm
-SRCS = main.c
-OBJS = $(SRCS:.c=.o)
+debug:
+	$(CC) $(DEBUG_FLAGS) $(SRCS) -o slm_debug -lm
 
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $(TARGET) $(OBJS)
-
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
-
-clean:
-	rm -f $(OBJS) $(TARGET)
+release:
+	$(CC) $(RELEASE_FLAGS) $(SRCS) -o slm -lm
