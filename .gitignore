@@ -1,0 +1,26 @@
+# OS junk
+.DS_Store
+Thumbs.db
+slm_project_map.md
+
+# Editor configs
+.vscode/
+.idea/
+
+# Dependencies
+node_modules/
+venv/
+__pycache__/
+
+# Build output
+dist/
+build/
+*.o
+*.out
+
+# Logs
+*.log
+
+# Environment / secrets
+.env
+.env.local
