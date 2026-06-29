@@ -1,7 +1,7 @@
-#include "../utils/hashmap.h"
-
 #ifndef TOKENIZER_H
 #define TOKENIZER_H
+
+#include "../utils/hashmap.h"
 
 //this struct will contain mapped vocab data
 typedef struct {
