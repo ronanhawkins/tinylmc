@@ -1,0 +1,281 @@
+#include "matrix.h"
+#include <assert.h>
+#include "../utils/memory.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+//allocate memory for new matrix
+Matrix *mat_alloc(int rows, int cols){
+    Matrix *mat = safe_malloc(sizeof(Matrix));
+    mat->data = safe_malloc((size_t)rows*cols*sizeof(float));
+    mat->cols = cols;
+    mat->rows = rows;
+    return mat;
+}
+
+//calloc memory for new matrix
+Matrix *mat_calloc(int rows, int cols){
+    Matrix *mat = safe_malloc(sizeof(Matrix));
+    mat->data = safe_calloc((size_t)rows*cols, sizeof(float));
+    mat->cols = cols;
+    mat->rows = rows;
+    return mat;
+}
+
+//free memory of matrix
+void mat_free(Matrix *mat){
+    free(mat->data);
+    free(mat);
+}
+
+//copy matrix data from src to dst
+//assumes dst has the same dimensions as src
+void mat_copy(Matrix *dst, const Matrix *src){
+    //assert dimensions are equal
+    assert(dst->rows == src->rows && dst->cols == src->cols);
+    memcpy(dst->data,src->data,(size_t)src->rows*src->cols*sizeof(float));
+}
+
+//clone to new matrix
+Matrix *mat_clone(const Matrix *src){
+    Matrix *dst = mat_alloc(src->rows,src->cols);
+    mat_copy(dst,src);
+    return dst;
+}
+
+//set all matrix values to 0
+void mat_zero(Matrix *m){
+    int n = m->rows * m->cols;
+    for (int i = 0; i < n; i++){
+        m->data[i] = 0.0f;
+    }
+}
+
+//set all matrix values to val
+void mat_fill(Matrix *m, float val){
+    int n = m->rows * m->cols;
+    for (int i = 0; i < n; i++){
+        m->data[i] = val;
+    }
+}
+
+//multiply all values in matrix by s
+void mat_scale(Matrix *m, float s){
+    int n = m->rows * m->cols;
+    for (int i = 0; i < n; i++){
+        m->data[i] *= s;
+    }
+}
+
+//add matrices together, inplace with output at a
+void mat_add_inplace(Matrix *a, const Matrix *b){
+    assert(a->rows == b->rows && a->cols == b->cols);
+    int n = a->rows * a->cols;
+    for (int i = 0; i < n; i++){
+        a->data[i] += b->data[i];
+    }
+}
+
+//add matrices together to an output array
+void mat_add(Matrix *out, const Matrix *a, const Matrix *b){
+    assert(a->rows == b->rows && a->cols == b->cols && out->rows == a->rows && out->cols == a->cols);
+    int n = a->rows * a->cols;
+    for (int i = 0; i < n; i++){
+        out->data[i] = a->data[i] + b->data[i];
+    }
+}
+
+//add a bias vector of length m->cols to every row
+void mat_add_row_bias(Matrix *m, const float *bias){
+    for (int i = 0; i<m->rows;i++){
+        for (int j = 0; j < m->cols; j++){
+            m->data[i * m->cols + j] += bias[j];
+        }
+    }
+}
+
+//matrix multiplication
+void mat_mul(Matrix *out, const Matrix *a, const Matrix *b){
+    //ensure compatable dimensions
+    assert(a->cols == b->rows);
+    assert(out->rows == a->rows && out->cols == b->cols);
+
+    int m = a->rows;
+    int k = a->cols;
+    //a->cols == b->rows
+    int n = b->cols;
+
+    //iterate through rows of a
+    for (int i = 0; i < m; i++){
+        //iterate through cols of b
+        for (int j = 0; j < n; j++){
+            //dot product of row i of A and col j of B
+            float sum = 0.0f;
+            //iterate through rows of b/cols of a
+            for (int p = 0; p < k; p++){
+                //sum += a[i][p] * b[p][j]
+                sum += a->data[i * k + p] * b->data[p * n + j];
+            }
+            out->data[i * n + j] = sum;
+        }
+    }
+}
+
+//multiply matrix a by the transpose of matrix b
+void mat_mul_abt(Matrix *out, const Matrix *a, const Matrix *b){
+    //ensure correct dimensions
+    assert(a->cols == b->cols);
+    assert(out->rows == a->rows && out->cols == b->rows);
+    
+    int m = a->rows;
+    int k = a->cols;
+    //a->cols == b->cols
+    int n = b->rows;
+    
+    for (int i = 0; i < m; i++){
+        for (int j = 0; j < n; j++){
+            float sum = 0.0f;
+            for (int p = 0; p < k; p++){
+                //sum += a[i][p] * b[j][p]
+                sum += a->data[i * k + p] * b->data[j * k + p];
+            }
+            out->data[i * n + j] = sum;
+        }
+    }
+}
+
+//multiply the transpose of matrix a by matrix b
+void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b){
+    //assert correct dimensions
+    assert(a->rows == b->rows);
+    assert(out->rows == a->cols && out->cols == b->cols);
+    int m = a->cols;
+    int k = a->rows;
+    //a->rows==b->rows
+    int n = b->cols;
+    for (int i = 0; i < m; i++){
+        for (int j = 0; j < n; j++){
+            float sum = 0.0f;
+            for (int p = 0; p < k; p++){
+                //sum += a[p][i] * b[p][j]
+                sum += a->data[p * m + i] * b->data[p * n + j];
+            }
+            out->data[i * n + j] = sum;
+        }
+    }
+}
+
+//relu activation function
+void mat_relu(Matrix *m){
+    int n = m->rows * m->cols;
+    for (int i = 0; i < n; i++){
+        m->data[i] = fmaxf(m->data[i], 0.0f);
+    }
+}
+
+//backwards relu function
+//used for the backwards pass
+//zeroes gradient entries where the pre-relu input was <= 0
+void mat_relu_backward(Matrix *grad, const Matrix *pre_relu){
+    assert(grad->rows == pre_relu->rows && grad->cols == pre_relu->cols);
+    int n = grad->rows * grad->cols;
+    for (int i = 0; i < n; i++){
+        if (pre_relu->data[i] <= 0.0f){
+            grad->data[i] = 0.0f;
+        }
+    }
+}
+
+//softmax activation function
+//row-wise softmax, each row becomes a probability distribution summing to 1
+void mat_softmax(Matrix *m){
+    for (int i = 0; i < m->rows; i++){
+        //pointer to the start of row i
+        float *row = m->data + i * m->cols;
+
+        //find row max
+        float max = row[0];
+        for (int j = 1; j < m->cols; j++){
+            if (row[j] > max) max = row[j];
+        }
+
+        //sum e^j-max for each element j in the row
+        float sum = 0.0f;
+        for (int j = 0; j < m->cols; j++){
+            row[j] = expf(row[j] - max);
+            sum += row[j];
+        }
+
+        //divide each in the rowelement by the sum
+        for (int j = 0; j < m->cols; j++){
+            row[j] /= sum;
+        }
+    }
+}
+
+//layernorm normalizes each row to have mean of 0 and stddev of 1, then applying a learned scale and shift (gamma,beta)
+void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float *beta, float *mean_buf, float *rstd_buf){
+    assert(out->rows == x->rows && out->cols == x->cols);
+
+    int cols = x->cols;
+    const float eps = 1e-5f;
+
+    //iterate through rows
+    for (int i = 0; i < x->rows; i++){
+        const float *xrow = x->data + i * cols;
+        float *outrow = out->data + i * cols;
+
+        //calculate mean for row
+        float mean = 0.0f;
+        for (int j = 0; j < cols; j++){
+            mean += xrow[j];
+        }
+        mean /= (float)cols;
+
+        //get variance of row and then calculate reciprocal stddev
+        float var = 0.0f;
+        for (int j = 0; j < cols; j++){
+            float diff = xrow[j] - mean;
+            var += diff * diff;
+        }
+        var /= (float)cols;
+        float rstd = 1.0f / sqrtf(var + eps);
+
+        //normalize ((element - mean) * rstd) and then scale by gamma and shift by beta
+        for (int j = 0; j < cols; j++){
+            float norm = (xrow[j] - mean) * rstd;
+            outrow[j] = norm * gamma[j] + beta[j];
+        }
+        
+        //cache mean and rstd to variables for use in backward pass
+        mean_buf[i] = mean;
+        rstd_buf[i] = rstd;
+    }
+}
+
+//implement later
+void mat_layernorm_backward(Matrix *dx, float *dgamma, float *dbeta, const Matrix *dout, const Matrix *x, const float *mean_buf, const float *rstd_buf, const float *gamma){
+    (void)dx; 
+    (void)dgamma; 
+    (void)dbeta; 
+    (void)dout;
+    (void)x; 
+    (void)mean_buf; 
+    (void)rstd_buf; 
+    (void)gamma;
+    fprintf(stderr, "mat_layernorm_backward not implemented yet\n");
+    exit(1);
+}
+
+//print a matrix
+void mat_print(const Matrix *m, const char *name){
+    printf("%s:\n", name);
+    for (int i = 0; i < m->rows; i++){
+        for (int j = 0; j < m->cols; j++){
+            printf("%f ", m->data[i * m->cols + j]);
+        }
+        printf("\n");
+    }
+}
