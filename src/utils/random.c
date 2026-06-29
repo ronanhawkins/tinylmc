@@ -31,6 +31,6 @@ float rng_normal(float mean, float std){
     u2 = rng_uniform();
 
     //Box-Muller transformation
-    z = sqrt(-2.0f * logf(u1)) * cosf(2.0f * (float)M_PI * u2);
+    z = sqrtf(-2.0f * logf(u1)) * cosf(2.0f * (float)M_PI * u2);
     return mean + std*z;
 }

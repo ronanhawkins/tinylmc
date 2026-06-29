@@ -25,6 +25,4 @@ void  tokenize_file(const char *path, const Vocab *v, int **out_tokens, int *out
 void  tokenize_string(const char *text, const Vocab *v, int **out_tokens, int *out_len);
 char *detokenize(const int *tokens, int len, const Vocab *v);
 
-/* cleanup */
-void vocab_free(Vocab *v);
 #endif
