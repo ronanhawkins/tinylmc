@@ -1,5 +1,6 @@
 #include "model.h"
 #include "../../config.h"
+#include "../utils/random.h"
 
 //initialize model config parameter
 TransformerConfig model_config_default(void){
@@ -137,4 +138,103 @@ TransformerActivations *model_acts_alloc(const TransformerConfig *cfg){
     a->logits = mat_alloc(cfg->seq_len, cfg->vocab_size);
 
     return a;
+}
+
+// xavier init function
+static void mat_xavier_init(Matrix *m) {
+    float std = sqrtf(2.0f / ((float)m->rows + (float)m->cols));
+    int n = m->rows * m->cols;
+    for (int i = 0; i < n; i++){
+        m->data[i] = rng_normal(0.0f, std);
+    }
+}
+
+// initialization of model weights
+// gamma = 1.0, beta = 0.0
+// embed = rng_normal(mean=0,stddev=0.02)
+// everything else uses xavier initialization
+void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg) {
+    for (int l = 0; l < cfg->n_layers; l++) {
+        mat_xavier_init(w->attn_Wq[l]);
+        mat_xavier_init(w->attn_Wk[l]);
+        mat_xavier_init(w->attn_Wv[l]);
+        mat_xavier_init(w->attn_Wo[l]);
+        
+        mat_xavier_init(w->ffn_W1[l]);
+        mat_xavier_init(w->ffn_W2[l]);
+
+        for(int d = 0; d < cfg->d_model; d++) {
+            w->attn_ln_gamma[l][d] = 1.0f;
+            w->attn_ln_beta[l][d] = 0.0f;
+
+            w->ffn_ln_gamma[l][d] = 1.0f;
+            w->ffn_ln_beta[l][d] = 0.0f;
+            w->ffn_b2[l][d] = 0.0f;
+        }
+        
+        for(int d = 0; d < cfg->d_ff; d++) {
+            w->ffn_b1[l][d] = 0.0f;
+        }
+    }
+
+    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+        w->token_embed->data[i] = rng_normal(0.0f, 0.02f);
+    }
+
+    for (int i = 0; i < cfg->seq_len*cfg->d_model; i++) {
+        w->pos_embed->data[i] = rng_normal(0.0f, 0.02f);
+    }
+
+    for (int i = 0; i < cfg->d_model; i++) {
+        w->final_ln_gamma[i] = 1.0f;
+        w->final_ln_beta[i] = 0.0f;
+    }
+    
+    mat_xavier_init(w->unembed);
+}
+
+//initialize model gradients to zero
+void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
+    for (int l = 0; l < cfg->n_layers; l++) {
+        for (int i =0;i< cfg->d_model*cfg->d_model;i++){
+            g->attn_Wq[l]->data[i] = 0.0f;
+            g->attn_Wk[l]->data[i] = 0.0f;
+            g->attn_Wv[l]->data[i] = 0.0f;
+            g->attn_Wo[l]->data[i] = 0.0f;
+        }
+        for (int i = 0; i < cfg->d_ff*cfg->d_model; i++) {
+            g->ffn_W1[l]->data[i] = 0.0f;
+            g->ffn_W2[l]->data[i] = 0.0f;
+        }
+        
+        for(int d = 0; d < cfg->d_model; d++) {
+            g->attn_ln_gamma[l][d] = 0.0f;
+            g->attn_ln_beta[l][d] = 0.0f;
+
+            g->ffn_ln_gamma[l][d] = 0.0f;
+            g->ffn_ln_beta[l][d] = 0.0f;
+            g->ffn_b2[l][d] = 0.0f;
+        }
+        
+        for(int d = 0; d < cfg->d_ff; d++) {
+            g->ffn_b1[l][d] = 0.0f;
+        }
+    }
+
+    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+        g->token_embed->data[i] = 0.0f;
+    }
+
+    for (int i = 0; i < cfg->seq_len*cfg->d_model; i++) {
+        g->pos_embed->data[i] = 0.0f;
+    }
+
+    for (int i = 0; i < cfg->d_model; i++) {
+        g->final_ln_gamma[i] = 0.0f;
+        g->final_ln_beta[i] = 0.0f;
+    }
+
+    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+        g->unembed->data[i] = 0.0f;
+    }
 }

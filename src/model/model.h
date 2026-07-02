@@ -126,6 +126,7 @@ TransformerWeights *model_alloc(const TransformerConfig *cfg);
 TransformerActivations *model_acts_alloc(const TransformerConfig *cfg);
 
 // initialization
+static void mat_xavier_init(Matrix *m);
 void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg);
 void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg);
 
