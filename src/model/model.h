@@ -27,7 +27,7 @@ typedef struct {
     // used to encode the position of each token in the sequence
     Matrix *pos_embed;
 
-    // Per-layer weights (allocate as arrays of length n_layers)
+    // Per-layer attention weights (allocate as arrays of length n_layers)
     
     // Wq,Wk,Wv -> [d_model x d_model]
     // project the post-layernorm output into queries, keys, and values
