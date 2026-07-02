@@ -1,6 +1,10 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+//unique model identifier (used for model lerification when saving/loading)
+// 7 bytes
+#define MODEL_ID "SLM0.1"
+
 // Tokenizer/data
 #define VOCAB_MAX     4096
 #define MAX_WORD_LEN  256

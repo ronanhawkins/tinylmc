@@ -1,6 +1,11 @@
 #include "model.h"
 #include "../../config.h"
 #include "../utils/random.h"
+#include "../utils/memory.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
 
 //initialize model config parameter
 TransformerConfig model_config_default(void){
@@ -237,4 +242,115 @@ void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
     for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
         g->unembed->data[i] = 0.0f;
     }
+}
+
+//save model to file
+void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        perror("fopen");
+        return;
+    }
+
+    // model ID
+    fwrite(MODEL_ID, 1, 7, f);
+
+    // config header
+    fwrite(cfg, sizeof(TransformerConfig), 1, f);
+
+    // embeddings
+    fwrite(w->token_embed->data, sizeof(float), (size_t)cfg->vocab_size * cfg->d_model, f);
+    fwrite(w->pos_embed->data,   sizeof(float), (size_t)cfg->seq_len   * cfg->d_model, f);
+
+    // per-layer weights
+    for (int l = 0; l < cfg->n_layers; l++) {
+        fwrite(w->attn_Wq[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fwrite(w->attn_Wk[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fwrite(w->attn_Wv[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fwrite(w->attn_Wo[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+
+        fwrite(w->attn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fwrite(w->attn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+
+        fwrite(w->ffn_W1[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_ff, f);
+        fwrite(w->ffn_b1[l],       sizeof(float), (size_t)cfg->d_ff, f);
+
+        fwrite(w->ffn_W2[l]->data, sizeof(float), (size_t)cfg->d_ff * cfg->d_model, f);
+        fwrite(w->ffn_b2[l],       sizeof(float), (size_t)cfg->d_model, f);
+
+        fwrite(w->ffn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fwrite(w->ffn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+    }
+
+    // final layer norm
+    fwrite(w->final_ln_gamma, sizeof(float), (size_t)cfg->d_model, f);
+    fwrite(w->final_ln_beta,  sizeof(float), (size_t)cfg->d_model, f);
+
+    // output projection
+    fwrite(w->unembed->data, sizeof(float), (size_t)cfg->d_model * cfg->vocab_size, f);
+
+    fclose(f);
+}
+
+//load model from file
+TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        perror("fopen");
+        return NULL;
+    }
+
+    // check model ID
+    char id[7];
+    fread(id, 1, 7, f);
+    if (memcmp(id, MODEL_ID, 7) != 0) {
+        fprintf(stderr, "model_load: bad model ID in %s\n", path);
+        fclose(f);
+        exit(1);
+    }
+
+    // check config matches what caller expects
+    TransformerConfig saved_cfg;
+    fread(&saved_cfg, sizeof(TransformerConfig), 1, f);
+    if (memcmp(&saved_cfg, cfg, sizeof(TransformerConfig)) != 0) {
+        fprintf(stderr, "model_load: config mismatch in %s\n", path);
+        fclose(f);
+        exit(1);
+    }
+
+    TransformerWeights *w = model_alloc(cfg);
+
+    // embeddings
+    fread(w->token_embed->data, sizeof(float), (size_t)cfg->vocab_size * cfg->d_model, f);
+    fread(w->pos_embed->data,   sizeof(float), (size_t)cfg->seq_len   * cfg->d_model, f);
+
+    // per-layer weights
+    for (int l = 0; l < cfg->n_layers; l++) {
+        fread(w->attn_Wq[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread(w->attn_Wk[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread(w->attn_Wv[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread(w->attn_Wo[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+
+        fread(w->attn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fread(w->attn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+
+        fread(w->ffn_W1[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_ff, f);
+        fread(w->ffn_b1[l],       sizeof(float), (size_t)cfg->d_ff, f);
+
+        fread(w->ffn_W2[l]->data, sizeof(float), (size_t)cfg->d_ff * cfg->d_model, f);
+        fread(w->ffn_b2[l],       sizeof(float), (size_t)cfg->d_model, f);
+
+        fread(w->ffn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fread(w->ffn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+    }
+
+    // final layer norm
+    fread(w->final_ln_gamma, sizeof(float), (size_t)cfg->d_model, f);
+    fread(w->final_ln_beta,  sizeof(float), (size_t)cfg->d_model, f);
+
+    // output projection
+    fread(w->unembed->data, sizeof(float), (size_t)cfg->d_model * cfg->vocab_size, f);
+
+    fclose(f);
+    return w;
 }

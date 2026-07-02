@@ -1,7 +1,7 @@
 #ifndef MODEL_H
 #define MODEL_H
 
-#include "../math/matrix.c"
+#include "../math/matrix.h"
 
 //model configuration struct
 typedef struct {
@@ -126,12 +126,11 @@ TransformerWeights *model_alloc(const TransformerConfig *cfg);
 TransformerActivations *model_acts_alloc(const TransformerConfig *cfg);
 
 // initialization
-static void mat_xavier_init(Matrix *m);
 void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg);
 void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg);
 
 // save/load
-void model_save(const TransformerWeights *w, const char *path);
+void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const char *path);
 TransformerWeights *model_load(const char *path, const TransformerConfig *cfg);
 
 // free
