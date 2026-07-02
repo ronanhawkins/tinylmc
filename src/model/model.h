@@ -120,7 +120,7 @@ typedef struct {
 TransformerConfig model_config_default(void);
 
 // allocation
-// allocate model weights and gradients
+// allocate model weights/gradients
 TransformerWeights *model_alloc(const TransformerConfig *cfg);
 //allocate transformer activations
 TransformerActivations *model_acts_alloc(const TransformerConfig *cfg);
