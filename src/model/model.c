@@ -501,6 +501,7 @@ size_t model_param_count(const TransformerWeights *w, const TransformerConfig *c
     return total;
 }
 
+//forward embedding
 void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeights *w){
     int d_model = w->token_embed->cols;
     for (int t = 0; t < T; t++) {
