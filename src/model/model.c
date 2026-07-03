@@ -452,3 +452,51 @@ void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg) {
 
     free(a);
 }
+
+//count trainable parameters in one matrix
+static size_t mat_params(const Matrix *m) {
+    return (size_t)m->rows * (size_t)m->cols;
+}
+
+//count all trainable parameters in the model
+size_t model_param_count(const TransformerWeights *w, const TransformerConfig *cfg) {
+    size_t total = 0;
+
+    // embeddings
+    total += mat_params(w->token_embed);
+    total += mat_params(w->pos_embed);
+
+    // per-layer weights
+    for (int l = 0; l < cfg->n_layers; l++) {
+        total += mat_params(w->attn_Wq[l]);
+        total += mat_params(w->attn_Wk[l]);
+        total += mat_params(w->attn_Wv[l]);
+        total += mat_params(w->attn_Wo[l]);
+        //attn_ln_gamma
+        total += (size_t)cfg->d_model;
+        //attn_ln_beta
+        total += (size_t)cfg->d_model;
+
+        total += mat_params(w->ffn_W1[l]);
+        // ffn_b1
+        total += (size_t)cfg->d_ff;
+        total += mat_params(w->ffn_W2[l]);
+        // ffn_b2
+        total += (size_t)cfg->d_model;
+        // ffn_ln_gamma
+        total += (size_t)cfg->d_model;
+        // ffn_ln_beta
+        total += (size_t)cfg->d_model;
+    }
+
+    // final layer norm
+    // final_ln_gamma
+    total += (size_t)cfg->d_model;
+    // final_ln_beta
+    total += (size_t)cfg->d_model;
+
+    // output projection
+    total += mat_params(w->unembed);
+
+    return total;
+}

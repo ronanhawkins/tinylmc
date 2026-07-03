@@ -2,6 +2,7 @@
 #define MODEL_H
 
 #include "../math/matrix.h"
+#include <stddef.h>
 
 //model configuration struct
 typedef struct {
@@ -136,5 +137,8 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg);
 // free
 void model_free(TransformerWeights *w, const TransformerConfig *cfg);
 void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg);
+
+// count number of trainable parameters
+size_t model_param_count(const TransformerWeights *w, const TransformerConfig *cfg);
 
 #endif
