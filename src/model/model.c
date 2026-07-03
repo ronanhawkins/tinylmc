@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <assert.h>
 
 //initialize model config parameter
 TransformerConfig model_config_default(void){
@@ -506,6 +507,7 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
     int d_model = w->token_embed->cols;
     for (int t = 0; t < T; t++) {
         int tok = tokens[t];
+        assert(tok >= 0 && tok < w->token_embed->rows);
         for (int d = 0; d < d_model; d++) {
             out->data[t * d_model + d] = w->token_embed->data[tok * d_model + d] + w->pos_embed->data[t * d_model + d];
         }
