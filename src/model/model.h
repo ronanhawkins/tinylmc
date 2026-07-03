@@ -134,7 +134,7 @@ void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const
 TransformerWeights *model_load(const char *path, const TransformerConfig *cfg);
 
 // free
-void model_free(TransformerWeights *w);
-void model_acts_free(TransformerActivations *a);
+void model_free(TransformerWeights *w, const TransformerConfig *cfg);
+void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg);
 
 #endif

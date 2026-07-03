@@ -354,3 +354,101 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
     fclose(f);
     return w;
 }
+
+//free weights or gradients struct
+void model_free(TransformerWeights *w, const TransformerConfig *cfg) {
+    for (int l = 0; l < cfg->n_layers; l++) {
+        mat_free(w->attn_Wq[l]);
+        mat_free(w->attn_Wk[l]);
+        mat_free(w->attn_Wv[l]);
+        mat_free(w->attn_Wo[l]);
+        free(w->attn_ln_gamma[l]);
+        free(w->attn_ln_beta[l]);
+
+        mat_free(w->ffn_W1[l]);
+        free(w->ffn_b1[l]);
+        mat_free(w->ffn_W2[l]);
+        free(w->ffn_b2[l]);
+        free(w->ffn_ln_gamma[l]);
+        free(w->ffn_ln_beta[l]);
+    }
+
+    free(w->attn_Wq);
+    free(w->attn_Wk);
+    free(w->attn_Wv);
+    free(w->attn_Wo);
+    free(w->attn_ln_gamma);
+    free(w->attn_ln_beta);
+
+    free(w->ffn_W1);
+    free(w->ffn_b1);
+    free(w->ffn_W2);
+    free(w->ffn_b2);
+    free(w->ffn_ln_gamma);
+    free(w->ffn_ln_beta);
+
+    mat_free(w->token_embed);
+    mat_free(w->pos_embed);
+    free(w->final_ln_gamma);
+    free(w->final_ln_beta);
+    mat_free(w->unembed);
+
+    free(w);
+}
+
+//free activations struct
+void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg) {
+    for (int l = 0; l < cfg->n_layers; l++) {
+        mat_free(a->ln1_out[l]);
+        free(a->ln1_mean[l]);
+        free(a->ln1_rstd[l]);
+
+        mat_free(a->attn_Q[l]);
+        mat_free(a->attn_K[l]);
+        mat_free(a->attn_V[l]);
+
+        mat_free(a->attn_scores[l]);
+        mat_free(a->attn_weights[l]);
+
+        mat_free(a->attn_out[l]);
+        mat_free(a->resid1[l]);
+
+        mat_free(a->ln2_out[l]);
+        free(a->ln2_mean[l]);
+        free(a->ln2_rstd[l]);
+
+        mat_free(a->ffn_h[l]);
+        mat_free(a->ffn_out[l]);
+        mat_free(a->resid2[l]);
+    }
+
+    free(a->ln1_out);
+    free(a->ln1_mean);
+    free(a->ln1_rstd);
+
+    free(a->attn_Q);
+    free(a->attn_K);
+    free(a->attn_V);
+
+    free(a->attn_scores);
+    free(a->attn_weights);
+
+    free(a->attn_out);
+    free(a->resid1);
+
+    free(a->ln2_out);
+    free(a->ln2_mean);
+    free(a->ln2_rstd);
+
+    free(a->ffn_h);
+    free(a->ffn_out);
+    free(a->resid2);
+
+    mat_free(a->final_ln_out);
+    free(a->final_ln_mean);
+    free(a->final_ln_rstd);
+
+    mat_free(a->logits);
+
+    free(a);
+}
