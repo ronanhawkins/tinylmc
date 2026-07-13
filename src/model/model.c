@@ -7,6 +7,9 @@
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#include "attention.h"
+#include "ffn.h"
+#include "layernorm.h"
 
 //initialize model config parameter
 TransformerConfig model_config_default(void){
@@ -512,4 +515,44 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
             out->data[t * d_model + d] = w->token_embed->data[tok * d_model + d] + w->pos_embed->data[t * d_model + d];
         }
     }
+}
+
+//full forward pass
+void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg){
+
+    //embedding output from input tokens
+    Matrix *x0 = mat_alloc(cfg->seq_len, cfg->d_model);
+    embed_forward(x0, tokens, T, w);
+
+    //x points at the current residual output of different sublayers, starts at embeddings (x0) then resid1, etc.
+    Matrix *x = x0;
+
+    for (int l = 0; l < cfg->n_layers; l++) {
+        //attention sublayer
+        //normalize -> ln1_out[l]
+        layernorm_forward(l, LN_ATT, x, acts, w);
+        //attend -> attn_out[l]
+        attention_forward(l, acts, w, cfg);
+        //residual: x + attn_out        
+        mat_add(acts->resid1[l], x, acts->attn_out[l]);
+        //stream moves forward
+        x = acts->resid1[l];
+
+        //ffn sublayer
+        //normalize -> ln2_out[l]
+        layernorm_forward(l, LN_FFN, x, acts, w);
+        //transform -> ffn_out[l]
+        ffn_forward(l, acts, w);
+        //residual: x + ffn_out
+        mat_add(acts->resid2[l], x, acts->ffn_out[l]);
+        //stream moves forward
+        x = acts->resid2[l];
+    }
+
+    //final layernorm then project to vocabulary logits
+    layernorm_forward(0, LN_FINAL, x, acts, w);
+    //[T x d_model] @ [d_model x vocab] -> logits
+    mat_mul(acts->logits, acts->final_ln_out, w->unembed);
+
+    mat_free(x0);
 }

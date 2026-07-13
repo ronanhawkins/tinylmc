@@ -141,4 +141,8 @@ void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg);
 // count number of trainable parameters
 size_t model_param_count(const TransformerWeights *w, const TransformerConfig *cfg);
 
+void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeights *w);
+//full forward pass
+void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg);
+
 #endif
