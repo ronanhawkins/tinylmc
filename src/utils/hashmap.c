@@ -24,7 +24,7 @@ HashMap* hashmap_create(int capacity){
 }
 
 //function to insert a new node into the hashmap
-void hashmap_insert(HashMap *map, char *key, int value){
+void hashmap_insert(HashMap *map, const char *key, int value){
     unsigned int index = djb2_hash(key,map->capacity);
 
     //if node exists then update value

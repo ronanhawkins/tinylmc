@@ -271,7 +271,7 @@ void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
         perror("fopen");
-        return;
+        exit(1);
     }
 
     // model ID
@@ -314,6 +314,14 @@ void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const
     fclose(f);
 }
 
+//fread wrapper, exits on short read (truncated/corrupt model file)
+static void fread_checked(void *ptr, size_t size, size_t count, FILE *f) {
+    if (fread(ptr, size, count, f) != count) {
+        fprintf(stderr, "model_load: short read (truncated file?)\n");
+        exit(1);
+    }
+}
+
 //load model from file
 TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
     FILE *f = fopen(path, "rb");
@@ -324,7 +332,7 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
 
     // check model ID
     char id[7];
-    fread(id, 1, 7, f);
+    fread_checked(id, 1, 7, f);
     if (memcmp(id, MODEL_ID, 7) != 0) {
         fprintf(stderr, "model_load: bad model ID in %s\n", path);
         fclose(f);
@@ -333,7 +341,7 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
 
     // check config matches what caller expects
     TransformerConfig saved_cfg;
-    fread(&saved_cfg, sizeof(TransformerConfig), 1, f);
+    fread_checked(&saved_cfg, sizeof(TransformerConfig), 1, f);
     if (memcmp(&saved_cfg, cfg, sizeof(TransformerConfig)) != 0) {
         fprintf(stderr, "model_load: config mismatch in %s\n", path);
         fclose(f);
@@ -343,35 +351,35 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg) {
     TransformerWeights *w = model_alloc(cfg);
 
     // embeddings
-    fread(w->token_embed->data, sizeof(float), (size_t)cfg->vocab_size * cfg->d_model, f);
-    fread(w->pos_embed->data,   sizeof(float), (size_t)cfg->seq_len   * cfg->d_model, f);
+    fread_checked(w->token_embed->data, sizeof(float), (size_t)cfg->vocab_size * cfg->d_model, f);
+    fread_checked(w->pos_embed->data,   sizeof(float), (size_t)cfg->seq_len   * cfg->d_model, f);
 
     // per-layer weights
     for (int l = 0; l < cfg->n_layers; l++) {
-        fread(w->attn_Wq[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
-        fread(w->attn_Wk[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
-        fread(w->attn_Wv[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
-        fread(w->attn_Wo[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread_checked(w->attn_Wq[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread_checked(w->attn_Wk[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread_checked(w->attn_Wv[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
+        fread_checked(w->attn_Wo[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_model, f);
 
-        fread(w->attn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
-        fread(w->attn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+        fread_checked(w->attn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fread_checked(w->attn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
 
-        fread(w->ffn_W1[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_ff, f);
-        fread(w->ffn_b1[l],       sizeof(float), (size_t)cfg->d_ff, f);
+        fread_checked(w->ffn_W1[l]->data, sizeof(float), (size_t)cfg->d_model * cfg->d_ff, f);
+        fread_checked(w->ffn_b1[l],       sizeof(float), (size_t)cfg->d_ff, f);
 
-        fread(w->ffn_W2[l]->data, sizeof(float), (size_t)cfg->d_ff * cfg->d_model, f);
-        fread(w->ffn_b2[l],       sizeof(float), (size_t)cfg->d_model, f);
+        fread_checked(w->ffn_W2[l]->data, sizeof(float), (size_t)cfg->d_ff * cfg->d_model, f);
+        fread_checked(w->ffn_b2[l],       sizeof(float), (size_t)cfg->d_model, f);
 
-        fread(w->ffn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
-        fread(w->ffn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
+        fread_checked(w->ffn_ln_gamma[l], sizeof(float), (size_t)cfg->d_model, f);
+        fread_checked(w->ffn_ln_beta[l],  sizeof(float), (size_t)cfg->d_model, f);
     }
 
     // final layer norm
-    fread(w->final_ln_gamma, sizeof(float), (size_t)cfg->d_model, f);
-    fread(w->final_ln_beta,  sizeof(float), (size_t)cfg->d_model, f);
+    fread_checked(w->final_ln_gamma, sizeof(float), (size_t)cfg->d_model, f);
+    fread_checked(w->final_ln_beta,  sizeof(float), (size_t)cfg->d_model, f);
 
     // output projection
-    fread(w->unembed->data, sizeof(float), (size_t)cfg->d_model * cfg->vocab_size, f);
+    fread_checked(w->unembed->data, sizeof(float), (size_t)cfg->d_model * cfg->vocab_size, f);
 
     fclose(f);
     return w;
@@ -551,6 +559,9 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
 
 //full forward pass
 void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch){
+
+    //activations and scratch are sized for the full sequence length
+    assert(T == cfg->seq_len);
 
     //embedding output from input tokens
     Matrix *x0 = scratch->embed_out;

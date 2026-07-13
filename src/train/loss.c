@@ -1,4 +1,5 @@
 #include "loss.h"
+#include <math.h>
 
 //softmax for specific row
 static void softmax_row(float *row, int n){

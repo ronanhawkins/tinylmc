@@ -19,10 +19,11 @@ typedef struct {
 
 void preprocess_word(char *word);
 Vocab *vocab_build(const char *dir_path, int min_freq);
-void   vocab_save(const Vocab *v, const char *path);
+void vocab_save(const Vocab *v, const char *path);
 Vocab *vocab_load(const char *path);
-void  tokenize_file(const char *path, const Vocab *v, int **out_tokens, int *out_len);
-void  tokenize_string(const char *text, const Vocab *v, int **out_tokens, int *out_len);
+void vocab_free(Vocab *v);
+void tokenize_file(const char *path, const Vocab *v, int **out_tokens, int *out_len);
+void tokenize_string(const char *text, const Vocab *v, int **out_tokens, int *out_len);
 char *detokenize(const int *tokens, int len, const Vocab *v);
 
 #endif

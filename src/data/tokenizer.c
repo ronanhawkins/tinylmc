@@ -64,7 +64,7 @@ static int wordcount_cmp(const void *a, const void *b) {
     const WordCount *wb = (const WordCount *)b;
     if (wa->count < wb->count) return 1;   /* a after b  → descending */
     if (wa->count > wb->count) return -1;  /* a before b */
-    return 0;
+    return strcmp(wa->word, wb->word);     /* tie-break alphabetically so vocab order is deterministic */
 }
 
 Vocab *vocab_build(const char *dir_path, int min_freq) {
@@ -108,6 +108,9 @@ Vocab *vocab_build(const char *dir_path, int min_freq) {
 
     //quicksort words
     qsort(words, (size_t)n_words, sizeof(WordCount), wordcount_cmp);
+
+    //keep only the most frequent words, index 0 is reserved for <UNK>
+    if (n_words > VOCAB_MAX - 1) n_words = VOCAB_MAX - 1;
 
     // allocate and populate the Vocab struct
     //n_words+1 includes <UNK>
@@ -186,6 +189,12 @@ Vocab *vocab_load(const char *path) {
             exit(1);
         }
 
+        //reject out-of-range indices
+        if (idx < 0 || idx >= v->vocab_size) {
+            fprintf(stderr, "malformed vocab file at line %d\n", i + 1);
+            exit(1);
+        }
+
         v->idx_to_word[idx] = safe_strdup(buf);
 
         //don't insert <UNK> (index 0) into the map
@@ -196,6 +205,17 @@ Vocab *vocab_load(const char *path) {
 
     fclose(fp);
     return v;
+}
+
+//free vocab struct
+void vocab_free(Vocab *v) {
+    hashmap_free(v->word_to_idx);
+    for (int i = 0; i < v->vocab_size; i++) {
+        free(v->idx_to_word[i]);
+    }
+    free(v->idx_to_word);
+    free(v->word_freq);
+    free(v);
 }
 
 //look up a word getting its token id

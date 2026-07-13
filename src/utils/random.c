@@ -15,8 +15,9 @@ void rng_seed(unsigned int seed){
 }
 
 //returns a float in range [0,1)
+//divide in double, in float the largest rand() values round up to exactly 1.0
 float rng_uniform(void){
-    return (float)rand() / ((float)RAND_MAX + 1.0f);
+    return (float)((double)rand() / ((double)RAND_MAX + 1.0));
 }
 
 //returns a random float from a normal distribution with mean float mean and standard deviation float std
