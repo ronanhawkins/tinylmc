@@ -7,7 +7,7 @@ void attention_forward(int layer, TransformerActivations *acts, const Transforme
     
     assert(cfg->d_model == cfg->n_heads * cfg->d_head);
 
-    int T = cfg->seq_len;   //process the full sequence; see Phase 15 for partial-length generation
+    int T = cfg->seq_len;
 
     // compute query, key, and value matrices for self-attention
     mat_mul(acts->attn_Q[layer], acts->ln1_out[layer], w->attn_Wq[layer]);
