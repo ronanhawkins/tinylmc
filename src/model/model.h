@@ -117,6 +117,19 @@ typedef struct {
     Matrix *logits;
 } TransformerActivations;
 
+// Forward-pass scratch workspace (allocated once, reused across every forward call)
+typedef struct {
+    //embedding output from input tokens
+    Matrix *embed_out;
+    //per head temporary working storage
+    Matrix *attn_Qh;
+    Matrix *attn_Kh;
+    Matrix *attn_Vh;
+    Matrix *attn_scores;
+    Matrix *attn_headout;
+    Matrix *attn_concat;
+} ForwardScratch;
+
 // config
 TransformerConfig model_config_default(void);
 
@@ -125,6 +138,8 @@ TransformerConfig model_config_default(void);
 TransformerWeights *model_alloc(const TransformerConfig *cfg);
 //allocate transformer activations
 TransformerActivations *model_acts_alloc(const TransformerConfig *cfg);
+//allocate forward-pass scratch workspace
+ForwardScratch *scratch_alloc(const TransformerConfig *cfg);
 
 // initialization
 void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg);
@@ -137,12 +152,13 @@ TransformerWeights *model_load(const char *path, const TransformerConfig *cfg);
 // free
 void model_free(TransformerWeights *w, const TransformerConfig *cfg);
 void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg);
+void scratch_free(ForwardScratch *s);
 
 // count number of trainable parameters
 size_t model_param_count(const TransformerWeights *w, const TransformerConfig *cfg);
 
 void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeights *w);
 //full forward pass
-void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg);
+void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch);
 
 #endif

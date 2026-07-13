@@ -149,6 +149,24 @@ TransformerActivations *model_acts_alloc(const TransformerConfig *cfg){
     return a;
 }
 
+//alloc forward-pass scratch workspace (allocated once, reused across every forward call)
+ForwardScratch *scratch_alloc(const TransformerConfig *cfg){
+    ForwardScratch *s = safe_malloc(sizeof(ForwardScratch));
+
+    //embedding output from input tokens
+    s->embed_out = mat_alloc(cfg->seq_len, cfg->d_model);
+
+    //per head temporary working storage
+    s->attn_Qh      = mat_alloc(cfg->seq_len, cfg->d_head);
+    s->attn_Kh      = mat_alloc(cfg->seq_len, cfg->d_head);
+    s->attn_Vh      = mat_alloc(cfg->seq_len, cfg->d_head);
+    s->attn_scores  = mat_alloc(cfg->seq_len, cfg->seq_len);
+    s->attn_headout = mat_alloc(cfg->seq_len, cfg->d_head);
+    s->attn_concat  = mat_alloc(cfg->seq_len, cfg->d_model);
+
+    return s;
+}
+
 // xavier init function
 static void mat_xavier_init(Matrix *m) {
     float std = sqrtf(2.0f / ((float)m->rows + (float)m->cols));
@@ -457,6 +475,20 @@ void model_acts_free(TransformerActivations *a, const TransformerConfig *cfg) {
     free(a);
 }
 
+//free forward-pass scratch workspace
+void scratch_free(ForwardScratch *s) {
+    mat_free(s->embed_out);
+
+    mat_free(s->attn_Qh);
+    mat_free(s->attn_Kh);
+    mat_free(s->attn_Vh);
+    mat_free(s->attn_scores);
+    mat_free(s->attn_headout);
+    mat_free(s->attn_concat);
+
+    free(s);
+}
+
 //count trainable parameters in one matrix
 static size_t mat_params(const Matrix *m) {
     return (size_t)m->rows * (size_t)m->cols;
@@ -518,10 +550,10 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
 }
 
 //full forward pass
-void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg){
+void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch){
 
     //embedding output from input tokens
-    Matrix *x0 = mat_alloc(cfg->seq_len, cfg->d_model);
+    Matrix *x0 = scratch->embed_out;
     embed_forward(x0, tokens, T, w);
 
     //x points at the current residual output of different sublayers, starts at embeddings (x0) then resid1, etc.
@@ -532,7 +564,7 @@ void model_forward(TransformerActivations *acts, const int *tokens, int T, const
         //normalize -> ln1_out[l]
         layernorm_forward(l, LN_ATT, x, acts, w);
         //attend -> attn_out[l]
-        attention_forward(l, acts, w, cfg);
+        attention_forward(l, acts, w, cfg, scratch);
         //residual: x + attn_out        
         mat_add(acts->resid1[l], x, acts->attn_out[l]);
         //stream moves forward
@@ -553,6 +585,4 @@ void model_forward(TransformerActivations *acts, const int *tokens, int T, const
     layernorm_forward(0, LN_FINAL, x, acts, w);
     //[T x d_model] @ [d_model x vocab] -> logits
     mat_mul(acts->logits, acts->final_ln_out, w->unembed);
-
-    mat_free(x0);
 }

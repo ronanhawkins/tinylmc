@@ -3,6 +3,6 @@
 
 #include "model.h"
 
-void attention_forward(int layer, TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg);
+void attention_forward(int layer, TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch);
 
 #endif

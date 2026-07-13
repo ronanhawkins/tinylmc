@@ -3,7 +3,7 @@
 #include <math.h>
 
 //self-attention function
-void attention_forward(int layer, TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg){
+void attention_forward(int layer, TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch){
     
     assert(cfg->d_model == cfg->n_heads * cfg->d_head);
 
@@ -15,12 +15,12 @@ void attention_forward(int layer, TransformerActivations *acts, const Transforme
     mat_mul(acts->attn_V[layer], acts->ln1_out[layer], w->attn_Wv[layer]);
 
     //per head temporary working storage
-    Matrix *Qh      = mat_alloc(T, cfg->d_head);
-    Matrix *Kh      = mat_alloc(T, cfg->d_head);
-    Matrix *Vh      = mat_alloc(T, cfg->d_head);
-    Matrix *scores  = mat_alloc(T, T);
-    Matrix *headout = mat_alloc(T, cfg->d_head);
-    Matrix *concat  = mat_alloc(T, cfg->d_model);
+    Matrix *Qh      = scratch->attn_Qh;
+    Matrix *Kh      = scratch->attn_Kh;
+    Matrix *Vh      = scratch->attn_Vh;
+    Matrix *scores  = scratch->attn_scores;
+    Matrix *headout = scratch->attn_headout;
+    Matrix *concat  = scratch->attn_concat;
 
     float inv_sqrt = 1.0f / sqrtf((float)cfg->d_head);
 
@@ -80,11 +80,4 @@ void attention_forward(int layer, TransformerActivations *acts, const Transforme
 
     //output projection
     mat_mul(acts->attn_out[layer], concat, w->attn_Wo[layer]);
-
-    mat_free(Qh);
-    mat_free(Kh);
-    mat_free(Vh);
-    mat_free(scores);
-    mat_free(headout);
-    mat_free(concat);
 }
