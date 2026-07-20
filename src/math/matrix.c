@@ -255,18 +255,47 @@ void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float
     }
 }
 
-//implement later
+//backwards pass for layernorm
 void mat_layernorm_backward(Matrix *dx, float *dgamma, float *dbeta, const Matrix *dout, const Matrix *x, const float *mean_buf, const float *rstd_buf, const float *gamma){
-    (void)dx; 
-    (void)dgamma; 
-    (void)dbeta; 
-    (void)dout;
-    (void)x; 
-    (void)mean_buf; 
-    (void)rstd_buf; 
-    (void)gamma;
-    fprintf(stderr, "mat_layernorm_backward not implemented yet\n");
-    exit(1);
+    assert(dx->rows == x->rows && dx->cols == x->cols);
+    assert(dout->rows == x->rows && dout->cols == x->cols);
+
+    int cols = x->cols;
+    float inv_D = 1.0f / (float)cols;
+
+    //proceed one row at a time
+    for (int i = 0; i < x->rows; i++){
+        //create pointers to rows, allows indexing (xrow[j] instead of x->data[i*cols + j])
+        const float *xrow = x->data + i * cols;
+        const float *drow = dout->data + i * cols;
+        float *dxrow = dx->data + i * cols;
+
+        //cached forward stats for this row
+        float mean = mean_buf[i];
+        float rstd = rstd_buf[i];
+
+        //first pass accumulate gamma/beta grads and 2 row reductions
+        float s1 = 0.0f;
+        float s2 = 0.0f;
+        for(int j = 0; j < cols; j++){
+            float xhat = (xrow[j] - mean) * rstd;
+            float dxhat = drow[j] * gamma[j];
+
+            //shared across all rows, so accumulate
+            dbeta[j]  += drow[j];
+            dgamma[j] += drow[j] * xhat;
+            
+            s1 += dxhat;
+            s2 += dxhat * xhat;
+        }
+
+        //second pass three-term input gradient
+        for (int j = 0; j < cols; j++){
+            float xhat  = (xrow[j] - mean) * rstd;
+            float dxhat = drow[j] * gamma[j];
+            dxrow[j] = rstd * (dxhat - s1 * inv_D - xhat * s2 * inv_D);
+        }
+    }
 }
 
 //print a matrix
