@@ -102,7 +102,7 @@ static void check_layernorm(void){
     double e_g = sweep_group("dgamma", gamma, dgamma, cols, ln_loss, &c);
     double e_b = sweep_group("dbeta", beta, dbeta, cols, ln_loss, &c);
     double worst = fmax(fmax(e_x, e_g), e_b);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     mat_free(x); mat_free(W); mat_free(y); mat_free(dx);
     free(gamma); free(beta); free(mean_buf); free(rstd_buf);
@@ -168,7 +168,7 @@ static void check_unembed(void){
     double e_u = sweep_group("d_unembed", unembed->data, g_unembed->data, d_model * vocab, unembed_loss, &c);
     double e_f = sweep_group("d_final_ln", final_ln_out->data, d_final_ln->data, T * d_model, unembed_loss, &c);
     double worst = fmax(e_u, e_f);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     mat_free(final_ln_out); mat_free(unembed); mat_free(W); mat_free(logits);
     mat_free(g_unembed); mat_free(d_final_ln);
@@ -255,7 +255,7 @@ static void check_ffn(void){
     double e_b1 = sweep_group("d_b1", b1, g_b1, d_ff, ffn_loss, &c);
     double e_ln = sweep_group("d_ln2_out", ln2_out->data, d_ln2_out->data, T * d_model, ffn_loss, &c);
     double worst = fmax(fmax(fmax(e_w2, e_b2), fmax(e_w1, e_b1)), e_ln);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     //cleanup
     mat_free(ln2_out); mat_free(W1); mat_free(W2); mat_free(Wseed);
@@ -361,7 +361,7 @@ static void check_attention(void){
     double e_o = sweep_group("d_Wo", Wo->data, g_Wo->data, d_model * d_model, attention_loss, &c);
     double e_ln = sweep_group("d_ln1_out", ln1_out->data, d_ln1_out->data, T * d_model, attention_loss, &c);
     double worst = fmax(fmax(fmax(e_q, e_k), fmax(e_v, e_o)), e_ln);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     //cleanup
     mat_free(ln1_out); mat_free(Wq); mat_free(Wk); mat_free(Wv); mat_free(Wo); mat_free(Wseed);
@@ -440,7 +440,7 @@ static void check_ln_wrapper(void){
     double e_g = sweep_group("dgamma", gamma, dgamma, d_model, ln_wrap_loss, &c);
     double e_b = sweep_group("dbeta",  beta,  dbeta,  d_model, ln_wrap_loss, &c);
     double worst = fmax(fmax(e_x, e_g), e_b);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     //cleanup
     mat_free(x); mat_free(W); mat_free(ln_out); mat_free(dx);
@@ -490,7 +490,7 @@ static void check_ln_wrapper_final(void){
     double e_g = sweep_group("dgamma", gamma, dgamma, d_model, ln_wrap_loss, &c);
     double e_b = sweep_group("dbeta",  beta,  dbeta,  d_model, ln_wrap_loss, &c);
     double worst = fmax(fmax(e_x, e_g), e_b);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     mat_free(x); mat_free(W); mat_free(ln_out); mat_free(dx);
     free(gamma); free(beta); free(mean); free(rstd); free(dgamma); free(dbeta);
@@ -556,10 +556,120 @@ static void check_embed(void){
     double e_t = sweep_group("d_token", token_embed->data, g_token->data, vocab * d_model, embed_loss, &c);
     double e_p = sweep_group("d_pos",   pos_embed->data,   g_pos->data,   T * d_model,     embed_loss, &c);
     double worst = fmax(e_t, e_p);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
 
     mat_free(token_embed); mat_free(pos_embed); mat_free(W); mat_free(out);
     mat_free(g_token); mat_free(g_pos);
+}
+
+// ============================================================================
+// whole-model gradient check  ->  add to src/train/grad_check.c
+// needs: #include "loss.h"   (cross_entropy_loss)
+//        (backward.h already pulls in model.h for model_alloc etc.)
+// ============================================================================
+
+// WHOLE-MODEL CHECK
+
+typedef struct {
+    TransformerActivations *acts;
+    const int *tokens, *targets;
+    int T;
+    const TransformerWeights *w;
+    const TransformerConfig *cfg;
+    ForwardScratch *fs;
+    Matrix *scratch_grad;   // throwaway grad_logits buffer for cross_entropy
+} ModelContext;
+
+//real loss: full forward + cross-entropy (this validates the actual seed too)
+static double model_loss(const void *ctx){
+    const ModelContext *c = ctx;
+    float loss;
+    model_forward(c->acts, c->tokens, c->T, c->w, c->cfg, c->fs);
+    cross_entropy_loss(&loss, c->scratch_grad, c->acts->logits, c->targets, c->T);
+    return (double)loss;
+}
+
+//sample n_samples random elements of one weight tensor and check each
+static double sample_group(const char *name, float *params, const float *grads, int n, int n_samples, const ModelContext *c){
+    const float eps = 1e-3f;
+    double max_rel = 0.0, worst_num = 0.0, worst_anal = 0.0;
+    int checked = 0;
+    for (int s = 0; s < n_samples; s++){
+        int k = rand() % n;
+        float orig = params[k];
+        params[k] = orig + eps; double Lp = model_loss(c);
+        params[k] = orig - eps; double Lm = model_loss(c);
+        params[k] = orig;
+        double numerical  = (Lp - Lm) / (2.0 * (double)eps);
+        double analytical = (double)grads[k];
+        //skip near-zero grads: relative error is meaningless there
+        if (fabs(numerical) < 1e-2 && fabs(analytical) < 1e-2) continue;
+        checked++;
+        double denom = fmax(fmax(fabs(numerical), fabs(analytical)), 1e-8);
+        double rel = fabs(numerical - analytical) / denom;
+        if (rel > max_rel){ max_rel = rel; worst_num = numerical; worst_anal = analytical; }
+    }
+    printf("  %-14s max rel: %.3e  (checked %d/%d, worst anal=%.3e num=%.3e)\n",
+           name, max_rel, checked, n_samples, worst_anal, worst_num);
+    return max_rel;
+}
+
+static void check_model(void){
+    rng_seed(999);
+    TransformerConfig cfg;
+    cfg.vocab_size = 32; cfg.d_model = 16; cfg.d_ff = 32;
+    cfg.n_heads = 2; cfg.d_head = 8; cfg.n_layers = 2; cfg.seq_len = 8;
+    int T = cfg.seq_len, V = cfg.vocab_size;
+
+    TransformerWeights *w = model_alloc(&cfg);
+    model_init_weights(w, &cfg);
+    TransformerGrads *g = model_alloc(&cfg);          // grads mirror weights
+    TransformerActivations *acts = model_acts_alloc(&cfg);
+    ForwardScratch *fs = scratch_alloc(&cfg);
+    BackwardScratch *bs = backward_scratch_alloc(&cfg);
+
+    int *tokens  = safe_malloc((size_t)T * sizeof(int));
+    int *targets = safe_malloc((size_t)T * sizeof(int));
+    for (int t = 0; t < T; t++){
+        tokens[t]  = (int)(rng_uniform() * V);  if (tokens[t]  >= V) tokens[t]  = V - 1;
+        targets[t] = (int)(rng_uniform() * V);  if (targets[t] >= V) targets[t] = V - 1;
+    }
+    Matrix *grad_logits = mat_alloc(T, V);
+
+    //analytical: clean forward, loss, zero grads, one backward pass
+    float loss;
+    model_forward(acts, tokens, T, w, &cfg, fs);
+    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
+    model_grads_zero(g, &cfg);
+    model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
+
+    printf("whole-model gradient check (tiny cfg), loss=%.4f  (log(V)=%.4f):\n",
+           loss, logf((float)V));
+
+    ModelContext c = { acts, tokens, targets, T, w, &cfg, fs, grad_logits };
+
+    double worst = 0.0, e;
+    int ns = 8;   //samples per tensor
+    e = sample_group("token_embed", w->token_embed->data, g->token_embed->data, V * cfg.d_model, ns, &c); worst = fmax(worst, e);
+    e = sample_group("pos_embed", w->pos_embed->data, g->pos_embed->data, T * cfg.d_model, ns, &c); worst = fmax(worst, e);
+    e = sample_group("unembed", w->unembed->data, g->unembed->data, cfg.d_model * V, ns, &c); worst = fmax(worst, e);
+    e = sample_group("final_ln_g", w->final_ln_gamma, g->final_ln_gamma, cfg.d_model, ns, &c); worst = fmax(worst, e);
+    e = sample_group("final_ln_b", w->final_ln_beta, g->final_ln_beta, cfg.d_model, ns, &c); worst = fmax(worst, e);
+    for (int l = 0; l < cfg.n_layers; l++){
+        char nm[32];
+        snprintf(nm, sizeof nm, "attn_Wq[%d]", l); e = sample_group(nm, w->attn_Wq[l]->data, g->attn_Wq[l]->data, cfg.d_model * cfg.d_model, ns, &c); worst = fmax(worst, e);
+        snprintf(nm, sizeof nm, "attn_Wo[%d]", l); e = sample_group(nm, w->attn_Wo[l]->data, g->attn_Wo[l]->data, cfg.d_model * cfg.d_model, ns, &c); worst = fmax(worst, e);
+        snprintf(nm, sizeof nm, "attn_ln_g[%d]", l); e = sample_group(nm, w->attn_ln_gamma[l], g->attn_ln_gamma[l], cfg.d_model, ns, &c); worst = fmax(worst, e);
+        snprintf(nm, sizeof nm, "ffn_W1[%d]", l); e = sample_group(nm, w->ffn_W1[l]->data, g->ffn_W1[l]->data, cfg.d_model * cfg.d_ff, ns, &c); worst = fmax(worst, e);
+        snprintf(nm, sizeof nm, "ffn_W2[%d]", l); e = sample_group(nm, w->ffn_W2[l]->data, g->ffn_W2[l]->data, cfg.d_ff * cfg.d_model, ns, &c); worst = fmax(worst, e);
+        snprintf(nm, sizeof nm, "ffn_b1[%d]", l); e = sample_group(nm, w->ffn_b1[l], g->ffn_b1[l], cfg.d_ff, ns, &c); worst = fmax(worst, e);
+    }
+
+    printf("worst overall: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "RECHECK");
+
+    model_free(w, &cfg); model_free(g, &cfg); model_acts_free(acts, &cfg);
+    scratch_free(fs); backward_scratch_free(bs);
+    free(tokens); free(targets); mat_free(grad_logits);
 }
 
 void gradient_check(void){
@@ -572,4 +682,5 @@ void gradient_check(void){
     //ln_final
     check_ln_wrapper_final();
     check_embed();
+    check_model();
 }

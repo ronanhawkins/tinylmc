@@ -230,3 +230,61 @@ void embed_backward(TransformerGrads *g, const Matrix *d_embed, const int *token
         }
     }
 }
+
+
+// scratch alloc/free
+BackwardScratch *backward_scratch_alloc(const TransformerConfig *cfg){
+    BackwardScratch *bs = safe_malloc(sizeof(BackwardScratch));
+    int T = cfg->seq_len, dm = cfg->d_model, dff = cfg->d_ff;
+    bs->embed_out  = mat_alloc(T, dm);
+    bs->d_x        = mat_alloc(T, dm);
+    bs->d_final_ln = mat_alloc(T, dm);
+    bs->d_ln1_out  = mat_alloc(T, dm);
+    bs->d_ln2_out  = mat_alloc(T, dm);
+    bs->d_branch   = mat_alloc(T, dm);
+    bs->d_h        = mat_alloc(T, dff);
+    bs->attn       = attn_back_scratch_alloc(cfg);
+    return bs;
+}
+
+void backward_scratch_free(BackwardScratch *bs){
+    mat_free(bs->embed_out); mat_free(bs->d_x); mat_free(bs->d_final_ln);
+    mat_free(bs->d_ln1_out); mat_free(bs->d_ln2_out); mat_free(bs->d_branch);
+    mat_free(bs->d_h);
+    attn_back_scratch_free(bs->attn);
+    free(bs);
+}
+
+//the entire backwards pass
+void model_backward(TransformerGrads *g, const TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, BackwardScratch *bs, const Matrix *grad_logits){
+    int N = cfg->n_layers;
+
+    // recompute the embedding output (layer-0 LN_ATT input); cheap, avoids caching
+    embed_forward(bs->embed_out, tokens, T, w);
+
+    // unembed:  logits = final_ln_out @ unembed
+    unembed_backward(g, bs->d_final_ln, grad_logits, acts, w);
+
+    // final layernorm:  input is the last layer's residual output resid2[N-1]
+    layernorm_backward(0, LN_FINAL, bs->d_x, bs->d_final_ln, acts->resid2[N - 1], acts, g, w);
+    // bs->d_x now = grad w.r.t. resid2[N-1]
+
+    for (int l = N - 1; l >= 0; l--){
+        //FFN sub-block:  resid2[l] = resid1[l] + ffn_out[l]
+        // d_x = d_resid2[l]; it is BOTH d_ffn_out (read) and the skip grad to resid1
+        ffn_backward(l, bs->d_ln2_out, bs->d_h, bs->d_x, acts, w, g);
+        layernorm_backward(l, LN_FFN, bs->d_branch, bs->d_ln2_out, acts->resid1[l], acts, g, w);
+        mat_add_inplace(bs->d_x, bs->d_branch);   // d_x = d_resid1[l] = skip + through-ffn
+
+        // attention sub-block:  resid1[l] = x_in + attn_out[l]
+        // d_x = d_resid1[l]; BOTH d_attn_out (read) and the skip grad to x_in
+        attention_backward(l, bs->d_ln1_out, bs->d_x, acts, w, cfg, g, bs->attn);
+        const Matrix *ln1_in = (l > 0) ? acts->resid2[l - 1] : bs->embed_out;
+        layernorm_backward(l, LN_ATT, bs->d_branch, bs->d_ln1_out, ln1_in, acts, g, w);
+        // d_x = grad w.r.t. layer input x_in
+        mat_add_inplace(bs->d_x, bs->d_branch);
+    }
+
+    // d_x now = grad w.r.t. the embedding output
+    embed_backward(g, bs->d_x, tokens, T);
+}
