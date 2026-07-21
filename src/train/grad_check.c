@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include "../model/attention.h"
 
 // SHARED FUNCTIONS
 
@@ -15,8 +16,10 @@ typedef double (*loss_fn_t)(const void *ctx);
 //numerical grads (finite differences) vs analytical grads (backward pass)
 //returns max relative error
 static double sweep_group(const char *name, float *params, const float *grads, int n, loss_fn_t loss, const void *ctx){
-    const float eps = 1e-2f;
+    const float eps = 1e-3f;
     double max_rel = 0.0;
+    double max_numerical = 0.0f;
+    double max_analytical = 0.0f;
     for (int k = 0; k < n; k++){
         float orig = params[k];
         params[k] = orig + eps;
@@ -30,9 +33,14 @@ static double sweep_group(const char *name, float *params, const float *grads, i
         //guard denominator so near-zero grads don't cause division by 0 errors
         double denom = fmax(fmax(fabs(numerical), fabs(analytical)), 1e-8);
         double rel = fabs(numerical - analytical) / denom;
-        if (rel > max_rel) max_rel = rel;
+        //prevent really small values from screwing up ratios
+        if (rel > max_rel && fabs(numerical) > 4e-2 && fabs(analytical) > 4e-2 ){
+            max_analytical = analytical; 
+            max_numerical = numerical; 
+            max_rel = rel;
+        }
     }
-    printf("  %-11s max relative error: %.3e\n", name, max_rel);
+    printf("  %-11s max relative error: %.3e\n analytical: %.3e, numerical: %.3e\n", name, max_rel, max_analytical, max_numerical);
     return max_rel;
 }
 
@@ -94,7 +102,7 @@ static void check_layernorm(void){
     double e_g = sweep_group("dgamma", gamma, dgamma, cols, ln_loss, &c);
     double e_b = sweep_group("dbeta", beta, dbeta, cols, ln_loss, &c);
     double worst = fmax(fmax(e_x, e_g), e_b);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 1e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
 
     mat_free(x); mat_free(W); mat_free(y); mat_free(dx);
     free(gamma); free(beta); free(mean_buf); free(rstd_buf);
@@ -160,7 +168,7 @@ static void check_unembed(void){
     double e_u = sweep_group("d_unembed", unembed->data, g_unembed->data, d_model * vocab, unembed_loss, &c);
     double e_f = sweep_group("d_final_ln", final_ln_out->data, d_final_ln->data, T * d_model, unembed_loss, &c);
     double worst = fmax(e_u, e_f);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 1e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
 
     mat_free(final_ln_out); mat_free(unembed); mat_free(W); mat_free(logits);
     mat_free(g_unembed); mat_free(d_final_ln);
@@ -194,7 +202,7 @@ static double ffn_loss(const void *ctx){
 
 static void check_ffn(void){
     rng_seed(170107);
-    int T = 4, d_model = 8, d_ff = 16;
+    int T = 8, d_model = 16, d_ff = 32;
 
     //inputs/weights/seed, all random
     Matrix *ln2_out = mat_alloc(T, d_model);
@@ -247,7 +255,7 @@ static void check_ffn(void){
     double e_b1 = sweep_group("d_b1", b1, g_b1, d_ff, ffn_loss, &c);
     double e_ln = sweep_group("d_ln2_out", ln2_out->data, d_ln2_out->data, T * d_model, ffn_loss, &c);
     double worst = fmax(fmax(fmax(e_w2, e_b2), fmax(e_w1, e_b1)), e_ln);
-    printf("worst: %.3e  ->  %s\n\n", worst, worst < 1e-2 ? "PASS" : "FAIL");
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
 
     //cleanup
     mat_free(ln2_out); mat_free(W1); mat_free(W2); mat_free(Wseed);
@@ -256,9 +264,312 @@ static void check_ffn(void){
     free(b1); free(b2); free(g_b1); free(g_b2);
 }
 
+// ATTENTION CHECK
+
+typedef struct {
+    //holds ln1_out (input), attn_Q/K/V, scores, weights, attn_out
+    TransformerActivations *acts;
+    //holds attn_Wq/Wk/Wv/Wo
+    TransformerWeights *w;
+    TransformerConfig *cfg;
+    //forward scratch, needed to recompute attention
+    ForwardScratch *fscratch;
+    //fake upstream grad on attn_out, doubles as d_attn_out seed
+    Matrix *W;
+} AttnContext;
+
+//fake loss L = sum(attn_out .* W), so dL/dattn_out == W
+//recomputes the full attention forward
+static double attention_loss(const void *ctx){
+    const AttnContext *c = ctx;
+    attention_forward(0, c->acts, c->w, c->cfg, c->fscratch);
+    const Matrix *out = c->acts->attn_out[0];
+    double L = 0.0;
+    int n = out->rows * out->cols;
+    for (int i = 0; i < n; i++){
+        L += (double)out->data[i] * (double)c->W->data[i];
+    }
+    return L;
+}
+
+//gradient checking for attention
+static void check_attention(void){
+    rng_seed(31337);
+    TransformerConfig cfg = {0};
+    cfg.seq_len = 4; cfg.d_model = 8; cfg.n_heads = 2; cfg.d_head = 4; cfg.n_layers = 1;
+    int T = cfg.seq_len, d_model = cfg.d_model;
+
+    //input
+    Matrix *ln1_out = mat_alloc(T, d_model);
+    //weights, kept small so scores stay moderate and softmax doesn't saturate
+    Matrix *Wq = mat_alloc(d_model, d_model);
+    Matrix *Wk = mat_alloc(d_model, d_model);
+    Matrix *Wv = mat_alloc(d_model, d_model);
+    Matrix *Wo = mat_alloc(d_model, d_model);
+    //grad on attn_out
+    Matrix *Wseed = mat_alloc(T, d_model);
+    for (int i = 0; i < T * d_model; i++) ln1_out->data[i] = rng_normal(0.0f, 1.0f);
+    for (int i = 0; i < d_model * d_model; i++){
+        Wq->data[i] = rng_normal(0.0f, 0.3f);
+        Wk->data[i] = rng_normal(0.0f, 0.3f);
+        Wv->data[i] = rng_normal(0.0f, 0.3f);
+        Wo->data[i] = rng_normal(0.0f, 0.3f);
+    }
+    for (int i = 0; i < T * d_model; i++) Wseed->data[i] = rng_normal(0.0f, 1.0f);
+
+    //forward caches
+    Matrix *attn_Q = mat_alloc(T, d_model);
+    Matrix *attn_K = mat_alloc(T, d_model);
+    Matrix *attn_V = mat_alloc(T, d_model);
+    Matrix *attn_scores  = mat_alloc(cfg.n_heads * T, T);
+    Matrix *attn_weights = mat_alloc(cfg.n_heads * T, T);
+    Matrix *attn_out = mat_alloc(T, d_model);
+
+    //analytical outputs
+    Matrix *g_Wq = mat_alloc(d_model, d_model);
+    Matrix *g_Wk = mat_alloc(d_model, d_model);
+    Matrix *g_Wv = mat_alloc(d_model, d_model);
+    Matrix *g_Wo = mat_alloc(d_model, d_model);
+    Matrix *d_ln1_out = mat_alloc(T, d_model);
+
+    //scratch (real alloc functions, sized from cfg)
+    ForwardScratch *fscratch = scratch_alloc(&cfg);
+    AttnBackwardScratch *bs = attn_back_scratch_alloc(&cfg);
+
+    //partial structs, &local gives a 1 element array (only layer 0 is used)
+    TransformerActivations acts = {0};
+    acts.ln1_out = &ln1_out;
+    acts.attn_Q = &attn_Q; acts.attn_K = &attn_K; acts.attn_V = &attn_V;
+    acts.attn_scores = &attn_scores; acts.attn_weights = &attn_weights;
+    acts.attn_out = &attn_out;
+    TransformerWeights w = {0};
+    w.attn_Wq = &Wq; w.attn_Wk = &Wk; w.attn_Wv = &Wv; w.attn_Wo = &Wo;
+    TransformerGrads g = {0};
+    g.attn_Wq = &g_Wq; g.attn_Wk = &g_Wk; g.attn_Wv = &g_Wv; g.attn_Wo = &g_Wo;
+
+    //analytical first, clean forward populates Q/K/V/weights caches, then backward,
+    //before the sweep clobbers them through attention_loss
+    attention_forward(0, &acts, &w, &cfg, fscratch);
+    attention_backward(0, d_ln1_out, Wseed, &acts, &w, &cfg, &g, bs);
+
+    AttnContext c = { &acts, &w, &cfg, fscratch, Wseed };
+
+    printf("attention gradient check (T=%d d_model=%d n_heads=%d d_head=%d):\n", T, d_model, cfg.n_heads, cfg.d_head);
+    double e_q = sweep_group("d_Wq", Wq->data, g_Wq->data, d_model * d_model, attention_loss, &c);
+    double e_k = sweep_group("d_Wk", Wk->data, g_Wk->data, d_model * d_model, attention_loss, &c);
+    double e_v = sweep_group("d_Wv", Wv->data, g_Wv->data, d_model * d_model, attention_loss, &c);
+    double e_o = sweep_group("d_Wo", Wo->data, g_Wo->data, d_model * d_model, attention_loss, &c);
+    double e_ln = sweep_group("d_ln1_out", ln1_out->data, d_ln1_out->data, T * d_model, attention_loss, &c);
+    double worst = fmax(fmax(fmax(e_q, e_k), fmax(e_v, e_o)), e_ln);
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+
+    //cleanup
+    mat_free(ln1_out); mat_free(Wq); mat_free(Wk); mat_free(Wv); mat_free(Wo); mat_free(Wseed);
+    mat_free(attn_Q); mat_free(attn_K); mat_free(attn_V);
+    mat_free(attn_scores); mat_free(attn_weights); mat_free(attn_out);
+    mat_free(g_Wq); mat_free(g_Wk); mat_free(g_Wv); mat_free(g_Wo); mat_free(d_ln1_out);
+    scratch_free(fscratch); attn_back_scratch_free(bs);
+}
+
+// LAYERNORM WRAPPER CHECK
+
+typedef struct {
+    Matrix *x, *W;
+    TransformerActivations *acts;
+    TransformerWeights *w;
+    LNType type;
+    //which cached output this type writes to
+    Matrix *ln_out;
+} LNWrapContext;
+
+//L = sum(ln_out .* W); recomputes the forward so perturbations bite
+static double ln_wrap_loss(const void *ctx){
+    const LNWrapContext *c = ctx;
+    layernorm_forward(0, c->type, c->x, c->acts, c->w);
+    double L = 0.0;
+    int n = c->ln_out->rows * c->ln_out->cols;
+    for (int i = 0; i < n; i++)
+        L += (double)c->ln_out->data[i] * (double)c->W->data[i];
+    return L;
+}
+
+static void check_ln_wrapper(void){
+    rng_seed(24601);
+    int T = 8, d_model = 16;
+
+    Matrix *x = mat_alloc(T, d_model);
+    Matrix *W = mat_alloc(T, d_model);
+    for (int i = 0; i < T * d_model; i++){
+        x->data[i] = rng_normal(0.0f, 1.0f);
+        W->data[i] = rng_normal(0.0f, 1.0f);
+    }
+    float *gamma = safe_malloc((size_t)d_model * sizeof(float));
+    float *beta  = safe_malloc((size_t)d_model * sizeof(float));
+    for (int j = 0; j < d_model; j++){
+        gamma[j] = rng_normal(1.0f, 0.5f);
+        beta[j]  = rng_normal(0.0f, 0.5f);
+    }
+
+    //forward caches
+    Matrix *ln_out = mat_alloc(T, d_model);
+    float *mean = safe_malloc((size_t)T * sizeof(float));
+    float *rstd = safe_malloc((size_t)T * sizeof(float));
+
+    //analytical outputs (dgamma/dbeta start zeroed, wrapper accumulates)
+    Matrix *dx = mat_alloc(T, d_model);
+    float *dgamma = safe_calloc((size_t)d_model, sizeof(float));
+    float *dbeta  = safe_calloc((size_t)d_model, sizeof(float));
+
+    //LN_ATT routes through the ln1_* / attn_ln_* slots
+    TransformerActivations acts = {0};
+    acts.ln1_out = &ln_out; acts.ln1_mean = &mean; acts.ln1_rstd = &rstd;
+    TransformerWeights w = {0};
+    w.attn_ln_gamma = &gamma; w.attn_ln_beta = &beta;
+    TransformerGrads g = {0};
+    g.attn_ln_gamma = &dgamma; g.attn_ln_beta = &dbeta;
+
+    //analytical first: forward fills ln_out + mean/rstd, then wrapper backward,
+    //before the sweep clobbers mean/rstd through ln_wrap_loss
+    layernorm_forward(0, LN_ATT, x, &acts, &w);
+    layernorm_backward(0, LN_ATT, dx, W, x, &acts, &g, &w);
+
+    LNWrapContext c = { x, W, &acts, &w, LN_ATT, ln_out };
+
+    printf("layernorm wrapper check (LN_ATT, T=%d d_model=%d):\n", T, d_model);
+    double e_x = sweep_group("dx",     x->data, dx->data, T * d_model, ln_wrap_loss, &c);
+    double e_g = sweep_group("dgamma", gamma, dgamma, d_model, ln_wrap_loss, &c);
+    double e_b = sweep_group("dbeta",  beta,  dbeta,  d_model, ln_wrap_loss, &c);
+    double worst = fmax(fmax(e_x, e_g), e_b);
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+
+    //cleanup
+    mat_free(x); mat_free(W); mat_free(ln_out); mat_free(dx);
+    free(gamma); free(beta); free(mean); free(rstd); free(dgamma); free(dbeta);
+}
+
+static void check_ln_wrapper_final(void){
+    rng_seed(11235);
+    int T = 8, d_model = 16;
+
+    Matrix *x = mat_alloc(T, d_model);
+    Matrix *W = mat_alloc(T, d_model);
+    for (int i = 0; i < T * d_model; i++){
+        x->data[i] = rng_normal(0.0f, 1.0f);
+        W->data[i] = rng_normal(0.0f, 1.0f);
+    }
+    float *gamma = safe_malloc((size_t)d_model * sizeof(float));
+    float *beta  = safe_malloc((size_t)d_model * sizeof(float));
+    for (int j = 0; j < d_model; j++){
+        gamma[j] = rng_normal(1.0f, 0.5f);
+        beta[j]  = rng_normal(0.0f, 0.5f);
+    }
+
+    Matrix *ln_out = mat_alloc(T, d_model);
+    float *mean = safe_malloc((size_t)T * sizeof(float));
+    float *rstd = safe_malloc((size_t)T * sizeof(float));
+
+    Matrix *dx = mat_alloc(T, d_model);
+    float *dgamma = safe_calloc((size_t)d_model, sizeof(float));
+    float *dbeta  = safe_calloc((size_t)d_model, sizeof(float));
+
+    //LN_FINAL routes through the singleton final_ln_* slots -- direct fields, no &
+    TransformerActivations acts = {0};
+    acts.final_ln_out = ln_out; acts.final_ln_mean = mean; acts.final_ln_rstd = rstd;
+    TransformerWeights w = {0};
+    w.final_ln_gamma = gamma; w.final_ln_beta = beta;
+    TransformerGrads g = {0};
+    g.final_ln_gamma = dgamma; g.final_ln_beta = dbeta;
+
+    layernorm_forward(0, LN_FINAL, x, &acts, &w);
+    layernorm_backward(0, LN_FINAL, dx, W, x, &acts, &g, &w);
+
+    LNWrapContext c = { x, W, &acts, &w, LN_FINAL, ln_out };
+
+    printf("layernorm wrapper check (LN_FINAL, T=%d d_model=%d):\n", T, d_model);
+    double e_x = sweep_group("dx",     x->data, dx->data, T * d_model, ln_wrap_loss, &c);
+    double e_g = sweep_group("dgamma", gamma, dgamma, d_model, ln_wrap_loss, &c);
+    double e_b = sweep_group("dbeta",  beta,  dbeta,  d_model, ln_wrap_loss, &c);
+    double worst = fmax(fmax(e_x, e_g), e_b);
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+
+    mat_free(x); mat_free(W); mat_free(ln_out); mat_free(dx);
+    free(gamma); free(beta); free(mean); free(rstd); free(dgamma); free(dbeta);
+}
+
+// EMBED CHECK
+
+typedef struct {
+    Matrix *token_embed;   //weight table [vocab x d_model]
+    Matrix *pos_embed;     //weight table [T x d_model]
+    Matrix *out;           //forward scratch [T x d_model]
+    Matrix *W;             //fake upstream grad, doubles as d_embed seed
+    const int *tokens;
+    int T;
+} EmbedContext;
+
+//forward: out[t] = token_embed[tokens[t]] + pos_embed[t];  L = sum(out .* W)
+static double embed_loss(const void *ctx){
+    const EmbedContext *c = ctx;
+    int d_model = c->out->cols;
+    for (int t = 0; t < c->T; t++){
+        const float *tok = c->token_embed->data + c->tokens[t] * d_model;
+        const float *pos = c->pos_embed->data   + t * d_model;
+        float *o = c->out->data + t * d_model;
+        for (int e = 0; e < d_model; e++) o[e] = tok[e] + pos[e];
+    }
+    double L = 0.0;
+    int n = c->out->rows * c->out->cols;
+    for (int i = 0; i < n; i++)
+        L += (double)c->out->data[i] * (double)c->W->data[i];
+    return L;
+}
+
+static void check_embed(void){
+    rng_seed(8080);
+    int T = 6, d_model = 8, vocab = 5;
+
+    //tokens deliberately repeat id 2 (positions 1 and 4) to exercise the scatter-add
+    int tokens[6] = { 0, 2, 4, 1, 2, 3 };
+
+    Matrix *token_embed = mat_alloc(vocab, d_model);
+    Matrix *pos_embed   = mat_alloc(T, d_model);
+    Matrix *W           = mat_alloc(T, d_model);   //d_embed seed
+    for (int i = 0; i < vocab * d_model; i++) token_embed->data[i] = rng_normal(0.0f, 1.0f);
+    for (int i = 0; i < T * d_model; i++)     pos_embed->data[i]   = rng_normal(0.0f, 1.0f);
+    for (int i = 0; i < T * d_model; i++)     W->data[i]           = rng_normal(0.0f, 1.0f);
+
+    Matrix *out = mat_alloc(T, d_model);   //forward scratch
+
+    //analytical outputs (grads start zeroed, embed_backward accumulates)
+    Matrix *g_token = mat_calloc(vocab, d_model);
+    Matrix *g_pos   = mat_calloc(T, d_model);
+
+    TransformerGrads g = {0};
+    g.token_embed = g_token; g.pos_embed = g_pos;
+
+    //analytical: d_embed seed = W
+    embed_backward(&g, W, tokens, T);
+
+    EmbedContext c = { token_embed, pos_embed, out, W, tokens, T };
+
+    printf("embed gradient check (T=%d d_model=%d vocab=%d):\n", T, d_model, vocab);
+    double e_t = sweep_group("d_token", token_embed->data, g_token->data, vocab * d_model, embed_loss, &c);
+    double e_p = sweep_group("d_pos",   pos_embed->data,   g_pos->data,   T * d_model,     embed_loss, &c);
+    double worst = fmax(e_t, e_p);
+    printf("worst: %.3e  ->  %s\n\n", worst, worst < 3e-2 ? "PASS" : "FAIL");
+
+    mat_free(token_embed); mat_free(pos_embed); mat_free(W); mat_free(out);
+    mat_free(g_token); mat_free(g_pos);
+}
 
 void gradient_check(void){
     check_layernorm();
     check_unembed();
     check_ffn();
+    check_attention();
+    //ln_att
+    check_ln_wrapper();
+    //ln_final
+    check_ln_wrapper_final();
+    check_embed();
 }

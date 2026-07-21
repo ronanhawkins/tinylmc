@@ -5,6 +5,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include "../utils/memory.h"
+#include "../model/layernorm.h"
+#include <stdio.h>
 
 typedef struct {
     Matrix *d_concat;    // [T x d_model]  grad into concatenated heads (from Wo)
@@ -23,8 +25,9 @@ void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out
 
 AttnBackwardScratch *attn_back_scratch_alloc(const TransformerConfig *cfg);
 void attn_back_scratch_free(AttnBackwardScratch *bs);
-static void gather_head(Matrix *dst, const Matrix *src, int h, int d_head, int d_model, int T);
-static void scatter_head(Matrix *dst, const Matrix *src, int h, int d_head, int d_model, int T);
 void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, const TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg, TransformerGrads *g, AttnBackwardScratch *bs);
 
+void layernorm_backward(int layer, LNType type, Matrix *dx, const Matrix *dout, const Matrix *x, const TransformerActivations *acts, TransformerGrads *g, const TransformerWeights *w);
+
+void embed_backward(TransformerGrads *g, const Matrix *d_embed, const int *tokens, int T);
 #endif

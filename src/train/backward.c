@@ -1,6 +1,6 @@
 #include "backward.h"
 
-//backwards pass for embeddings
+//backwards pass for unembeddings
 void unembed_backward(TransformerGrads *g, Matrix *d_final_ln, const Matrix *grad_logits, const TransformerActivations *acts, const TransformerWeights *w){
     mat_mul_atb(g->unembed, acts->final_ln_out, grad_logits);
     mat_mul_abt(d_final_ln, grad_logits, w->unembed);
@@ -180,4 +180,53 @@ void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, 
     mat_mul_abt(bs->d_ln1_tmp, bs->d_V, w->attn_Wv[layer]);
     // + V contribution
     mat_add_inplace(d_ln1_out, bs->d_ln1_tmp);
+}
+
+//layernorm backwards
+//dispatch layernorm backward to the right cached buffers by type/layer.
+//x is the layernorm's input (the residual stream), passed in by model_backward.
+//dx (grad into that input) is written, dgamma/dbeta accumulate onto g.
+void layernorm_backward(int layer, LNType type, Matrix *dx, const Matrix *dout, const Matrix *x, const TransformerActivations *acts, TransformerGrads *g, const TransformerWeights *w){
+    const float *mean, *rstd, *gamma;
+    float *dgamma, *dbeta;
+
+    switch (type){
+        case LN_ATT:
+            mean = acts->ln1_mean[layer];  rstd = acts->ln1_rstd[layer];
+            gamma  = w->attn_ln_gamma[layer];
+            dgamma = g->attn_ln_gamma[layer]; dbeta = g->attn_ln_beta[layer];
+            break;
+        case LN_FFN:
+            mean = acts->ln2_mean[layer];  rstd = acts->ln2_rstd[layer];
+            gamma  = w->ffn_ln_gamma[layer];
+            dgamma = g->ffn_ln_gamma[layer];  dbeta = g->ffn_ln_beta[layer];
+            break;
+        case LN_FINAL:
+            mean = acts->final_ln_mean;    rstd = acts->final_ln_rstd;
+            gamma  = w->final_ln_gamma;
+            dgamma = g->final_ln_gamma;       dbeta = g->final_ln_beta;
+            break;
+        default:
+            fprintf(stderr, "layernorm_backward: bad LNType %d\n", type);
+            exit(1);
+    }
+
+    mat_layernorm_backward(dx, dgamma, dbeta, dout, x, mean, rstd, gamma);
+}
+
+//embed backwards
+//backward for out[t] = token_embed[tokens[t]] + pos_embed[t]
+//scatter-adds each position's grad into the two embedding tables.
+//token_embed uses += because the same token id can occur at multiple positions.
+void embed_backward(TransformerGrads *g, const Matrix *d_embed, const int *tokens, int T){
+    int d_model = d_embed->cols;
+    for (int t = 0; t < T; t++){
+        const float *drow = d_embed->data + t * d_model;
+        float *tok_row = g->token_embed->data + tokens[t] * d_model;   //row for this token id
+        float *pos_row = g->pos_embed->data   + t * d_model;           //row for this position
+        for (int e = 0; e < d_model; e++){
+            tok_row[e] += drow[e];
+            pos_row[e] += drow[e];
+        }
+    }
 }
