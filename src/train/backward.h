@@ -2,9 +2,29 @@
 #define BACKWARD_H
 #include "../math/matrix.h"
 #include "../model/model.h"
+#include <math.h>
+#include <stdlib.h>
+#include "../utils/memory.h"
+
+typedef struct {
+    Matrix *d_concat;    // [T x d_model]  grad into concatenated heads (from Wo)
+    Matrix *concat;      // [T x d_model]  reconstructed head outputs (for Wo weight grad)
+    Matrix *d_Q, *d_K, *d_V;   // [T x d_model]  full per-projection input grads
+    Matrix *d_ln1_tmp;   // [T x d_model]  temp for summing the three ln1_out contributions
+    Matrix *Qh, *Kh, *Vh;      // [T x d_head]  per-head gathered slices
+    Matrix *dhead;       // [T x d_head]  d_head_out for the current head
+    Matrix *headwork;    // [T x d_head]  reused: head_out recon, then d_V/d_Q/d_K
+    Matrix *dscore;      // [T x T]       d_weights, overwritten in place to d_scores
+} AttnBackwardScratch;
 
 void unembed_backward(TransformerGrads *g, Matrix *d_final_ln, const Matrix *grad_logits, const TransformerActivations *acts, const TransformerWeights *w);
 
 void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out, const TransformerActivations *acts, const TransformerWeights *w, TransformerGrads *g);
+
+AttnBackwardScratch *attn_back_scratch_alloc(const TransformerConfig *cfg);
+void attn_back_scratch_free(AttnBackwardScratch *bs);
+static void gather_head(Matrix *dst, const Matrix *src, int h, int d_head, int d_model, int T);
+static void scatter_head(Matrix *dst, const Matrix *src, int h, int d_head, int d_model, int T);
+void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, const TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg, TransformerGrads *g, AttnBackwardScratch *bs);
 
 #endif
