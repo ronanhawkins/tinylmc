@@ -1,1 +1,1 @@
-data/test_data/example.txt
+data/tiny_stories/train.csv

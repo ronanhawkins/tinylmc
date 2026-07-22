@@ -97,6 +97,9 @@ void mat_add_row_bias(Matrix *m, const float *bias){
 }
 
 //matrix multiplication
+//i-k-j order: for each row of a, stream rows of b sequentially and accumulate
+//into the output row. every access in the inner loop is contiguous, so the
+//compiler can vectorize it (the old i-j-k order walked b by columns)
 void mat_mul(Matrix *out, const Matrix *a, const Matrix *b){
     //ensure compatable dimensions
     assert(a->cols == b->rows);
@@ -107,18 +110,18 @@ void mat_mul(Matrix *out, const Matrix *a, const Matrix *b){
     //a->cols == b->rows
     int n = b->cols;
 
+    mat_zero(out);
     //iterate through rows of a
     for (int i = 0; i < m; i++){
-        //iterate through cols of b
-        for (int j = 0; j < n; j++){
-            //dot product of row i of A and col j of B
-            float sum = 0.0f;
-            //iterate through rows of b/cols of a
-            for (int p = 0; p < k; p++){
-                //sum += a[i][p] * b[p][j]
-                sum += a->data[i * k + p] * b->data[p * n + j];
+        float *orow = out->data + i * n;
+        const float *arow = a->data + i * k;
+        //broadcast a[i][p] against the whole (contiguous) row p of b
+        for (int p = 0; p < k; p++){
+            float a_ip = arow[p];
+            const float *brow = b->data + p * n;
+            for (int j = 0; j < n; j++){
+                orow[j] += a_ip * brow[j];
             }
-            out->data[i * n + j] = sum;
         }
     }
 }
@@ -155,14 +158,17 @@ void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b){
     int k = a->rows;
     //a->rows==b->rows
     int n = b->cols;
-    for (int i = 0; i < m; i++){
-        for (int j = 0; j < n; j++){
-            float sum = 0.0f;
-            for (int p = 0; p < k; p++){
-                //sum += a[p][i] * b[p][j]
-                sum += a->data[p * m + i] * b->data[p * n + j];
+    mat_zero(out);
+    for (int p = 0; p < k; p++){
+        const float *arow = a->data + p * m;
+        const float *brow = b->data + p * n;
+        //out[i][j] += a[p][i] * b[p][j]
+        for (int i = 0; i < m; i++){
+            float a_pi = arow[i];
+            float *orow = out->data + i * n;
+            for (int j = 0; j < n; j++){
+                orow[j] += a_pi * brow[j];
             }
-            out->data[i * n + j] = sum;
         }
     }
 }
@@ -176,14 +182,16 @@ void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b){
     int k = a->rows;
     //a->rows==b->rows
     int n = b->cols;
-    for (int i = 0; i < m; i++){
-        for (int j = 0; j < n; j++){
-            float sum = 0.0f;
-            for (int p = 0; p < k; p++){
-                //sum += a[p][i] * b[p][j]
-                sum += a->data[p * m + i] * b->data[p * n + j];
+    for (int p = 0; p < k; p++){
+        const float *arow = a->data + p * m;
+        const float *brow = b->data + p * n;
+        //out[i][j] += a[p][i] * b[p][j]
+        for (int i = 0; i < m; i++){
+            float a_pi = arow[i];
+            float *orow = out->data + i * n;
+            for (int j = 0; j < n; j++){
+                orow[j] += a_pi * brow[j];
             }
-            out->data[i * n + j] += sum;
         }
     }
 }

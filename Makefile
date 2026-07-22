@@ -1,7 +1,7 @@
 CC = gcc
 SRCS = $(shell find src -name '*.c')
 DEBUG_FLAGS = -g -Wall -Wextra -fsanitize=address
-RELEASE_FLAGS = -O2 -Wall -Wextra
+RELEASE_FLAGS = -O3 -march=native -funroll-loops -Wall -Wextra
 
 .PHONY: debug release clean
 
