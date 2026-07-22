@@ -1,4 +1,5 @@
 #include "backward.h"
+#include <assert.h>
 
 //backwards pass for unembeddings
 void unembed_backward(TransformerGrads *g, Matrix *d_final_ln, const Matrix *grad_logits, const TransformerActivations *acts, const TransformerWeights *w){
@@ -120,7 +121,6 @@ void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, 
         gather_head(bs->Kh, acts->attn_K[layer], h, d_head, d_model, T);
         gather_head(bs->Vh, acts->attn_V[layer], h, d_head, d_model, T);
 
-        //weights_h: head h's block of the post-softmax cache is a contiguous [T x T]
         Matrix weights_h = { acts->attn_weights[layer]->data + (size_t)h * T * T, T, T };
 
         //reconstruct head_out_h = weights_h @ V_h, scatter into concat (for Wo grad)
@@ -258,6 +258,8 @@ void backward_scratch_free(BackwardScratch *bs){
 //the entire backwards pass
 void model_backward(TransformerGrads *g, const TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, BackwardScratch *bs, const Matrix *grad_logits){
     int N = cfg->n_layers;
+    
+    assert(T == cfg->seq_len);
 
     // recompute the embedding output (layer-0 LN_ATT input); cheap, avoids caching
     embed_forward(bs->embed_out, tokens, T, w);
