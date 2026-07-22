@@ -198,4 +198,5 @@ void generate_mode(int argc, char **argv){
 
     free(prompt_tokens);
     model_free(w, &cfg);
+    vocab_free(vocab);
 }

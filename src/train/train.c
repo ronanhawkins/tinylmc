@@ -156,4 +156,5 @@ void train_mode(int argc, char **argv){
     adam_free(adam, &cfg);
     model_free(w, &cfg);
     dataset_free(data);
+    vocab_free(vocab);
 }

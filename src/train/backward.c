@@ -105,7 +105,7 @@ static void scatter_head(Matrix *dst, const Matrix *src, int h, int d_head, int 
 
 //backward pass function for attention
 void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, const TransformerActivations *acts, const TransformerWeights *w, const TransformerConfig *cfg, TransformerGrads *g, AttnBackwardScratch *bs){
-    int T       = cfg->seq_len;
+    int T = cfg->seq_len;
     int d_model = cfg->d_model;
     int d_head  = cfg->d_head;
     float inv_sqrt = 1.0f / sqrtf((float)d_head);
