@@ -96,11 +96,11 @@ void train_mode(int argc, char **argv){
     }
 
     //optimizer + workspaces (allocate once, reuse every step)
-    AdamState              *adam  = adam_init(&cfg);
-    TransformerGrads       *grads = model_alloc(&cfg);
-    TransformerActivations *acts  = model_acts_alloc(&cfg);
-    ForwardScratch         *fs    = scratch_alloc(&cfg);
-    BackwardScratch        *bs    = backward_scratch_alloc(&cfg);
+    AdamState *adam = adam_init(&cfg);
+    TransformerGrads *grads = model_alloc(&cfg);
+    TransformerActivations *acts = model_acts_alloc(&cfg);
+    ForwardScratch *fs = scratch_alloc(&cfg);
+    BackwardScratch *bs = backward_scratch_alloc(&cfg);
 
     //batch buffers + grad_logits, reused across steps and items
     int *inputs  = safe_malloc((size_t)BATCH_SIZE * SEQ_LEN * sizeof(int));
@@ -118,7 +118,10 @@ void train_mode(int argc, char **argv){
             float loss = train_step(w, grads, acts, fs, bs, adam, inputs, targets, grad_logits, &cfg);
             if (step % 10 == 0) printf("step %4d  loss %.4f\n", step, loss);
         }
-    } else {
+        model_save(w, &cfg, ckpt_path);
+        printf("final checkpoint saved to %s\n", ckpt_path);
+    } 
+    else {
         int steps_per_epoch = data->length / (BATCH_SIZE * SEQ_LEN);
         if (steps_per_epoch < 1) steps_per_epoch = 1;
         printf("training: %d epoch(s), %d steps each\n", epochs, steps_per_epoch);
