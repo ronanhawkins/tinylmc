@@ -29,3 +29,5 @@ build/
 
 #data
 /data
+vocab.txt
+model.bin
