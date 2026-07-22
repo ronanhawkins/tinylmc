@@ -26,6 +26,7 @@ void mat_add_row_bias(Matrix *m, const float *bias);
 void mat_mul(Matrix *out, const Matrix *a, const Matrix *b);
 void mat_mul_abt(Matrix *out, const Matrix *a, const Matrix *b);
 void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b);
+void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b);
 
 //activation functions and layernorm
 void mat_relu(Matrix *m);

@@ -167,6 +167,27 @@ void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b){
     }
 }
 
+//alternative transpose multiplication that accumulates at the destination instead of =
+void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b){
+    //assert correct dimensions
+    assert(a->rows == b->rows);
+    assert(out->rows == a->cols && out->cols == b->cols);
+    int m = a->cols;
+    int k = a->rows;
+    //a->rows==b->rows
+    int n = b->cols;
+    for (int i = 0; i < m; i++){
+        for (int j = 0; j < n; j++){
+            float sum = 0.0f;
+            for (int p = 0; p < k; p++){
+                //sum += a[p][i] * b[p][j]
+                sum += a->data[p * m + i] * b->data[p * n + j];
+            }
+            out->data[i * n + j] += sum;
+        }
+    }
+}
+
 //relu activation function
 void mat_relu(Matrix *m){
     int n = m->rows * m->cols;

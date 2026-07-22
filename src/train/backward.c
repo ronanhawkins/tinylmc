@@ -2,7 +2,7 @@
 
 //backwards pass for unembeddings
 void unembed_backward(TransformerGrads *g, Matrix *d_final_ln, const Matrix *grad_logits, const TransformerActivations *acts, const TransformerWeights *w){
-    mat_mul_atb(g->unembed, acts->final_ln_out, grad_logits);
+    mat_mul_atb_acc(g->unembed, acts->final_ln_out, grad_logits);
     mat_mul_abt(d_final_ln, grad_logits, w->unembed);
 }
 
@@ -16,7 +16,7 @@ void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out
     //back through second linear
     //ffn_out = h @ W2 + b2
     //W2 grad = h^T @ d_out
-    mat_mul_atb(g->ffn_W2[layer], acts->ffn_h[layer], d_out);
+    mat_mul_atb_acc(g->ffn_W2[layer], acts->ffn_h[layer], d_out);
 
     //b2 grad = column-sum of d_out over T rows (bias adds to every row)
     for (int j = 0; j < d_model; j++){
@@ -24,7 +24,7 @@ void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out
         for (int t = 0; t < T; t++){
             sum += d_out->data[t * d_model + j];
         }
-        g->ffn_b2[layer][j] = sum;
+        g->ffn_b2[layer][j] += sum;
     }
 
     //grad into the post-relu hidden
@@ -39,7 +39,7 @@ void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out
     //back through first linear 
     //hidden = ln2_out @ W1 + b1
     //W1 grad = ln2_out^T @ d_h
-    mat_mul_atb(g->ffn_W1[layer], acts->ln2_out[layer], d_h);
+    mat_mul_atb_acc(g->ffn_W1[layer], acts->ln2_out[layer], d_h);
 
     //b1 grad = column-sum of d_h over the T rows
     for (int j = 0; j < d_ff; j++){
@@ -47,7 +47,7 @@ void ffn_backward(int layer, Matrix *d_ln2_out, Matrix *d_h, const Matrix *d_out
         for (int t = 0; t < T; t++){
             sum += d_h->data[t * d_ff + j];
         }
-        g->ffn_b1[layer][j] = sum;
+        g->ffn_b1[layer][j] += sum;
     }
 
     //grad flowing back to the ffn-layernorm output, consumed next
@@ -164,12 +164,12 @@ void attention_backward(int layer, Matrix *d_ln1_out, const Matrix *d_attn_out, 
     }
 
     //Wo grad = concat^T @ d_attn_out
-    mat_mul_atb(g->attn_Wo[layer], bs->concat, d_attn_out);
+    mat_mul_atb_acc(g->attn_Wo[layer], bs->concat, d_attn_out);
 
     //back through the Q/K/V projections (Q = ln1_out @ Wq, etc.)
-    mat_mul_atb(g->attn_Wq[layer], acts->ln1_out[layer], bs->d_Q);
-    mat_mul_atb(g->attn_Wk[layer], acts->ln1_out[layer], bs->d_K);
-    mat_mul_atb(g->attn_Wv[layer], acts->ln1_out[layer], bs->d_V);
+    mat_mul_atb_acc(g->attn_Wq[layer], acts->ln1_out[layer], bs->d_Q);
+    mat_mul_atb_acc(g->attn_Wk[layer], acts->ln1_out[layer], bs->d_K);
+    mat_mul_atb_acc(g->attn_Wv[layer], acts->ln1_out[layer], bs->d_V);
 
     // input grad: ln1_out fed all three projections, so the three grads SUM
     // Q contribution (assign)

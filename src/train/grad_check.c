@@ -562,12 +562,6 @@ static void check_embed(void){
     mat_free(g_token); mat_free(g_pos);
 }
 
-// ============================================================================
-// whole-model gradient check  ->  add to src/train/grad_check.c
-// needs: #include "loss.h"   (cross_entropy_loss)
-//        (backward.h already pulls in model.h for model_alloc etc.)
-// ============================================================================
-
 // WHOLE-MODEL CHECK
 
 typedef struct {
@@ -577,7 +571,8 @@ typedef struct {
     const TransformerWeights *w;
     const TransformerConfig *cfg;
     ForwardScratch *fs;
-    Matrix *scratch_grad;   // throwaway grad_logits buffer for cross_entropy
+    // throwaway grad_logits buffer for cross_entropy
+    Matrix *scratch_grad;
 } ModelContext;
 
 //real loss: full forward + cross-entropy (this validates the actual seed too)
@@ -623,7 +618,8 @@ static void check_model(void){
 
     TransformerWeights *w = model_alloc(&cfg);
     model_init_weights(w, &cfg);
-    TransformerGrads *g = model_alloc(&cfg);          // grads mirror weights
+    // grads mirror weights
+    TransformerGrads *g = model_alloc(&cfg);
     TransformerActivations *acts = model_acts_alloc(&cfg);
     ForwardScratch *fs = scratch_alloc(&cfg);
     BackwardScratch *bs = backward_scratch_alloc(&cfg);
@@ -672,6 +668,77 @@ static void check_model(void){
     free(tokens); free(targets); mat_free(grad_logits);
 }
 
+//check that accumulation works (mat_mul_atb_acc)
+static void check_accum(void){
+    rng_seed(676767);
+    TransformerConfig cfg;
+    cfg.vocab_size = 32; cfg.d_model = 16; cfg.d_ff = 32;
+    cfg.n_heads = 2; cfg.d_head = 8; cfg.n_layers = 2; cfg.seq_len = 8;
+    int T = cfg.seq_len, V = cfg.vocab_size;
+ 
+    TransformerWeights *w = model_alloc(&cfg);
+    model_init_weights(w, &cfg);
+    TransformerGrads *g = model_alloc(&cfg);
+    TransformerActivations *acts = model_acts_alloc(&cfg);
+    ForwardScratch *fs = scratch_alloc(&cfg);
+    BackwardScratch *bs = backward_scratch_alloc(&cfg);
+ 
+    int *tokens  = safe_malloc((size_t)T * sizeof(int));
+    int *targets = safe_malloc((size_t)T * sizeof(int));
+    for (int t = 0; t < T; t++){
+        tokens[t]  = (int)(rng_uniform() * V);  if (tokens[t]  >= V) tokens[t]  = V - 1;
+        targets[t] = (int)(rng_uniform() * V);  if (targets[t] >= V) targets[t] = V - 1;
+    }
+    Matrix *grad_logits = mat_alloc(T, V);
+ 
+    //one clean forward, both backward passes below read this same acts
+    float loss;
+    model_forward(acts, tokens, T, w, &cfg, fs);
+    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
+ 
+    //element 0 of each site the accumulation fix touched
+    float *site[9]; const char *nm[9]; int n = 0;
+    #define S(p,name) do{ site[n] = (p); nm[n] = (name); n++; }while(0)
+    S(&g->unembed->data[0],    "unembed");
+    S(&g->ffn_W2[0]->data[0],  "ffn_W2");
+    S(&g->ffn_W1[0]->data[0],  "ffn_W1");
+    S(&g->ffn_b2[0][0],        "ffn_b2");
+    S(&g->ffn_b1[0][0],        "ffn_b1");
+    S(&g->attn_Wo[0]->data[0], "attn_Wo");
+    S(&g->attn_Wq[0]->data[0], "attn_Wq");
+    S(&g->attn_Wk[0]->data[0], "attn_Wk");
+    S(&g->attn_Wv[0]->data[0], "attn_Wv");
+    #undef S
+ 
+    //pass 1 onto a freshly zeroed buffer -> record the 1x value
+    model_grads_zero(g, &cfg);
+    model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
+    float one[9];
+    for (int i = 0; i < n; i++) one[i] = *site[i];
+ 
+    //pass 2, no zero between -> must be exactly 2x (bit-exact)
+    model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
+ 
+    printf("accumulation check (tiny cfg):\n");
+    int fail = 0;
+    for (int i = 0; i < n; i++){
+        //a sampled elem could legitimately be 0
+        if (one[i] == 0.0f){
+            printf("  %-8s inconclusive (elem 0 is zero)\n", nm[i]);
+            continue;
+        }
+        if (*site[i] != 2.0f * one[i]){
+            printf("  %-8s FAIL  %g -> %g\n", nm[i], one[i], *site[i]);
+            fail = 1;
+        }
+    }
+    printf("%s\n\n", fail ? "  -> FAIL" : "  -> PASS (all sampled sites doubled exactly)");
+ 
+    model_free(w, &cfg); model_free(g, &cfg); model_acts_free(acts, &cfg);
+    scratch_free(fs); backward_scratch_free(bs);
+    free(tokens); free(targets); mat_free(grad_logits);
+}
+
 void gradient_check(void){
     check_layernorm();
     check_unembed();
@@ -683,4 +750,5 @@ void gradient_check(void){
     check_ln_wrapper_final();
     check_embed();
     check_model();
+    check_accum();
 }
