@@ -28,6 +28,6 @@ build/
 .env.local
 
 #data
-/data
+data
 vocab.txt
 model.bin
