@@ -560,8 +560,9 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
 //full forward pass
 void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch){
 
-    //activations and scratch are sized for the full sequence length
-    assert(T == cfg->seq_len);
+    //activations and scratch are sized for the full sequence length; a forward runs on
+    //the top T rows (generation grows the context one token at a time)
+    assert(T >= 1 && T <= cfg->seq_len);
 
     //embedding output from input tokens
     Matrix *x0 = scratch->embed_out;
@@ -573,27 +574,35 @@ void model_forward(TransformerActivations *acts, const int *tokens, int T, const
     for (int l = 0; l < cfg->n_layers; l++) {
         //attention sublayer
         //normalize -> ln1_out[l]
-        layernorm_forward(l, LN_ATT, x, acts, w);
+        layernorm_forward(l, LN_ATT, x, T, acts, w);
         //attend -> attn_out[l]
-        attention_forward(l, acts, w, cfg, scratch);
-        //residual: x + attn_out        
-        mat_add(acts->resid1[l], x, acts->attn_out[l]);
+        attention_forward(l, T, acts, w, cfg, scratch);
+        //residual: x + attn_out (first T rows)
+        Matrix r1 = mat_top(acts->resid1[l], T);
+        Matrix xv = mat_top(x, T);
+        Matrix av = mat_top(acts->attn_out[l], T);
+        mat_add(&r1, &xv, &av);
         //stream moves forward
         x = acts->resid1[l];
 
         //ffn sublayer
         //normalize -> ln2_out[l]
-        layernorm_forward(l, LN_FFN, x, acts, w);
+        layernorm_forward(l, LN_FFN, x, T, acts, w);
         //transform -> ffn_out[l]
-        ffn_forward(l, acts, w);
-        //residual: x + ffn_out
-        mat_add(acts->resid2[l], x, acts->ffn_out[l]);
+        ffn_forward(l, T, acts, w);
+        //residual: x + ffn_out (first T rows)
+        Matrix r2 = mat_top(acts->resid2[l], T);
+        Matrix xv2 = mat_top(x, T);
+        Matrix fv  = mat_top(acts->ffn_out[l], T);
+        mat_add(&r2, &xv2, &fv);
         //stream moves forward
         x = acts->resid2[l];
     }
 
     //final layernorm then project to vocabulary logits
-    layernorm_forward(0, LN_FINAL, x, acts, w);
-    //[T x d_model] @ [d_model x vocab] -> logits
-    mat_mul(acts->logits, acts->final_ln_out, w->unembed);
+    layernorm_forward(0, LN_FINAL, x, T, acts, w);
+    //[T x d_model] @ [d_model x vocab] -> logits (first T rows)
+    Matrix logv = mat_top(acts->logits, T);
+    Matrix lnf  = mat_top(acts->final_ln_out, T);
+    mat_mul(&logv, &lnf, w->unembed);
 }

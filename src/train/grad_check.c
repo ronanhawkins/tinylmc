@@ -183,6 +183,8 @@ typedef struct {
     TransformerWeights *w;
     //fake upstream grad on ffn_out, doubles as d_out seed
     Matrix *W;
+    //sequence length to run the forward at
+    int T;
 } FFNContext;
 
 //fake loss L = sum(ffn_out .* W), so dL/dffn_out == W
@@ -190,7 +192,7 @@ typedef struct {
 static double ffn_loss(const void *ctx){
     const FFNContext *c = ctx;
     //writes acts->ffn_h[0], acts->ffn_out[0]
-    ffn_forward(0, c->acts, c->w);
+    ffn_forward(0, c->T, c->acts, c->w);
     const Matrix *out = c->acts->ffn_out[0];
     double L = 0.0;
     int n = out->rows * out->cols;
@@ -243,10 +245,10 @@ static void check_ffn(void){
 
     //analytical first, clean forward populates ffn_h (relu mask), then backward,
     //before the sweep clobbers ffn_h through ffn_loss
-    ffn_forward(0, &acts, &w);
+    ffn_forward(0, T, &acts, &w);
     ffn_backward(0, d_ln2_out, d_h, Wseed, &acts, &w, &g);
 
-    FFNContext c = { &acts, &w, Wseed };
+    FFNContext c = { &acts, &w, Wseed, T };
 
     printf("ffn gradient check (T=%d d_model=%d d_ff=%d):\n", T, d_model, d_ff);
     double e_w2 = sweep_group("d_W2", W2->data, g_W2->data, d_ff * d_model, ffn_loss, &c);
@@ -282,7 +284,7 @@ typedef struct {
 //recomputes the full attention forward
 static double attention_loss(const void *ctx){
     const AttnContext *c = ctx;
-    attention_forward(0, c->acts, c->w, c->cfg, c->fscratch);
+    attention_forward(0, c->cfg->seq_len, c->acts, c->w, c->cfg, c->fscratch);
     const Matrix *out = c->acts->attn_out[0];
     double L = 0.0;
     int n = out->rows * out->cols;
@@ -349,7 +351,7 @@ static void check_attention(void){
 
     //analytical first, clean forward populates Q/K/V/weights caches, then backward,
     //before the sweep clobbers them through attention_loss
-    attention_forward(0, &acts, &w, &cfg, fscratch);
+    attention_forward(0, T, &acts, &w, &cfg, fscratch);
     attention_backward(0, d_ln1_out, Wseed, &acts, &w, &cfg, &g, bs);
 
     AttnContext c = { &acts, &w, &cfg, fscratch, Wseed };
@@ -380,12 +382,14 @@ typedef struct {
     LNType type;
     //which cached output this type writes to
     Matrix *ln_out;
+    //sequence length to run the forward at
+    int T;
 } LNWrapContext;
 
 //L = sum(ln_out .* W); recomputes the forward so perturbations bite
 static double ln_wrap_loss(const void *ctx){
     const LNWrapContext *c = ctx;
-    layernorm_forward(0, c->type, c->x, c->acts, c->w);
+    layernorm_forward(0, c->type, c->x, c->T, c->acts, c->w);
     double L = 0.0;
     int n = c->ln_out->rows * c->ln_out->cols;
     for (int i = 0; i < n; i++)
@@ -430,10 +434,10 @@ static void check_ln_wrapper(void){
 
     //analytical first: forward fills ln_out + mean/rstd, then wrapper backward,
     //before the sweep clobbers mean/rstd through ln_wrap_loss
-    layernorm_forward(0, LN_ATT, x, &acts, &w);
+    layernorm_forward(0, LN_ATT, x, T, &acts, &w);
     layernorm_backward(0, LN_ATT, dx, W, x, &acts, &g, &w);
 
-    LNWrapContext c = { x, W, &acts, &w, LN_ATT, ln_out };
+    LNWrapContext c = { x, W, &acts, &w, LN_ATT, ln_out, T };
 
     printf("layernorm wrapper check (LN_ATT, T=%d d_model=%d):\n", T, d_model);
     double e_x = sweep_group("dx",     x->data, dx->data, T * d_model, ln_wrap_loss, &c);
@@ -480,10 +484,10 @@ static void check_ln_wrapper_final(void){
     TransformerGrads g = {0};
     g.final_ln_gamma = dgamma; g.final_ln_beta = dbeta;
 
-    layernorm_forward(0, LN_FINAL, x, &acts, &w);
+    layernorm_forward(0, LN_FINAL, x, T, &acts, &w);
     layernorm_backward(0, LN_FINAL, dx, W, x, &acts, &g, &w);
 
-    LNWrapContext c = { x, W, &acts, &w, LN_FINAL, ln_out };
+    LNWrapContext c = { x, W, &acts, &w, LN_FINAL, ln_out, T };
 
     printf("layernorm wrapper check (LN_FINAL, T=%d d_model=%d):\n", T, d_model);
     double e_x = sweep_group("dx",     x->data, dx->data, T * d_model, ln_wrap_loss, &c);

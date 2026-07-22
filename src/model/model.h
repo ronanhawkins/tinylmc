@@ -130,6 +130,13 @@ typedef struct {
     Matrix *attn_concat;
 } ForwardScratch;
 
+// row-view over the first `rows` rows: shares data/cols, only .rows differs
+static inline Matrix mat_top(const Matrix *m, int rows){
+    Matrix v = *m;
+    v.rows = rows;
+    return v;
+}
+
 // config
 TransformerConfig model_config_default(void);
 

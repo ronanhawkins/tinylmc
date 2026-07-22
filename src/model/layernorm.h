@@ -10,6 +10,6 @@ typedef enum {
     LN_FINAL
 } LNType;
 
-void layernorm_forward(int layer_idx, LNType type, const Matrix *x, TransformerActivations *acts, const TransformerWeights *w);
+void layernorm_forward(int layer_idx, LNType type, const Matrix *x, int T, TransformerActivations *acts, const TransformerWeights *w);
 
 #endif

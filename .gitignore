@@ -26,3 +26,6 @@ build/
 # Environment / secrets
 .env
 .env.local
+
+#data
+/data
