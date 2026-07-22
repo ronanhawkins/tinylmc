@@ -170,8 +170,8 @@ ForwardScratch *scratch_alloc(const TransformerConfig *cfg){
 // xavier init function
 static void mat_xavier_init(Matrix *m) {
     float std = sqrtf(2.0f / ((float)m->rows + (float)m->cols));
-    int n = m->rows * m->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)m->rows * (size_t)m->cols;
+    for (size_t i = 0; i < n; i++){
         m->data[i] = rng_normal(0.0f, std);
     }
 }
@@ -204,11 +204,11 @@ void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg) {
         }
     }
 
-    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+    for (size_t i = 0; i < (size_t)cfg->vocab_size * cfg->d_model; i++) {
         w->token_embed->data[i] = rng_normal(0.0f, 0.02f);
     }
 
-    for (int i = 0; i < cfg->seq_len*cfg->d_model; i++) {
+    for (size_t i = 0; i < (size_t)cfg->seq_len * cfg->d_model; i++) {
         w->pos_embed->data[i] = rng_normal(0.0f, 0.02f);
     }
 
@@ -223,13 +223,13 @@ void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg) {
 //initialize model gradients to zero
 void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
     for (int l = 0; l < cfg->n_layers; l++) {
-        for (int i =0;i< cfg->d_model*cfg->d_model;i++){
+        for (size_t i = 0; i < (size_t)cfg->d_model * cfg->d_model; i++){
             g->attn_Wq[l]->data[i] = 0.0f;
             g->attn_Wk[l]->data[i] = 0.0f;
             g->attn_Wv[l]->data[i] = 0.0f;
             g->attn_Wo[l]->data[i] = 0.0f;
         }
-        for (int i = 0; i < cfg->d_ff*cfg->d_model; i++) {
+        for (size_t i = 0; i < (size_t)cfg->d_ff * cfg->d_model; i++) {
             g->ffn_W1[l]->data[i] = 0.0f;
             g->ffn_W2[l]->data[i] = 0.0f;
         }
@@ -248,11 +248,11 @@ void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
         }
     }
 
-    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+    for (size_t i = 0; i < (size_t)cfg->vocab_size * cfg->d_model; i++) {
         g->token_embed->data[i] = 0.0f;
     }
 
-    for (int i = 0; i < cfg->seq_len*cfg->d_model; i++) {
+    for (size_t i = 0; i < (size_t)cfg->seq_len * cfg->d_model; i++) {
         g->pos_embed->data[i] = 0.0f;
     }
 
@@ -261,7 +261,7 @@ void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
         g->final_ln_beta[i] = 0.0f;
     }
 
-    for (int i = 0; i < cfg->vocab_size*cfg->d_model; i++) {
+    for (size_t i = 0; i < (size_t)cfg->vocab_size * cfg->d_model; i++) {
         g->unembed->data[i] = 0.0f;
     }
 }

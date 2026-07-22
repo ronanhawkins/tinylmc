@@ -47,24 +47,24 @@ Matrix *mat_clone(const Matrix *src){
 
 //set all matrix values to 0
 void mat_zero(Matrix *m){
-    int n = m->rows * m->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)m->rows * m->cols;
+    for (size_t i = 0; i < n; i++){
         m->data[i] = 0.0f;
     }
 }
 
 //set all matrix values to val
 void mat_fill(Matrix *m, float val){
-    int n = m->rows * m->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)m->rows * m->cols;
+    for (size_t i = 0; i < n; i++){
         m->data[i] = val;
     }
 }
 
 //multiply all values in matrix by s
 void mat_scale(Matrix *m, float s){
-    int n = m->rows * m->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)m->rows * m->cols;
+    for (size_t i = 0; i < n; i++){
         m->data[i] *= s;
     }
 }
@@ -72,8 +72,8 @@ void mat_scale(Matrix *m, float s){
 //add matrices together, inplace with output at a
 void mat_add_inplace(Matrix *a, const Matrix *b){
     assert(a->rows == b->rows && a->cols == b->cols);
-    int n = a->rows * a->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)a->rows * a->cols;
+    for (size_t i = 0; i < n; i++){
         a->data[i] += b->data[i];
     }
 }
@@ -81,8 +81,8 @@ void mat_add_inplace(Matrix *a, const Matrix *b){
 //add matrices together to an output array
 void mat_add(Matrix *out, const Matrix *a, const Matrix *b){
     assert(a->rows == b->rows && a->cols == b->cols && out->rows == a->rows && out->cols == a->cols);
-    int n = a->rows * a->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)a->rows * a->cols;
+    for (size_t i = 0; i < n; i++){
         out->data[i] = a->data[i] + b->data[i];
     }
 }
@@ -190,8 +190,8 @@ void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b){
 
 //relu activation function
 void mat_relu(Matrix *m){
-    int n = m->rows * m->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)m->rows * m->cols;
+    for (size_t i = 0; i < n; i++){
         m->data[i] = fmaxf(m->data[i], 0.0f);
     }
 }
@@ -201,8 +201,8 @@ void mat_relu(Matrix *m){
 //zeroes gradient entries where the pre-relu input was <= 0
 void mat_relu_backward(Matrix *grad, const Matrix *pre_relu){
     assert(grad->rows == pre_relu->rows && grad->cols == pre_relu->cols);
-    int n = grad->rows * grad->cols;
-    for (int i = 0; i < n; i++){
+    size_t n = (size_t)grad->rows * grad->cols;
+    for (size_t i = 0; i < n; i++){
         if (pre_relu->data[i] <= 0.0f){
             grad->data[i] = 0.0f;
         }
