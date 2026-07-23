@@ -52,6 +52,13 @@ void train_mode(int argc, char **argv){
     int epochs  = 1;
     int overfit = 0;
 
+    //OpenMP Notifications
+    #ifdef _OPENMP
+        printf("OpenMP enabled, max threads: %d\n", omp_get_max_threads());
+    #else
+        printf("OpenMP NOT enabled (pragmas are no-ops)\n");
+    #endif
+    
     //parse args (skip argv[0]=prog, argv[1]="train")
     for (int i = 2; i < argc; i++){
         if      (strcmp(argv[i], "--data")       == 0 && i + 1 < argc) data_path  = argv[++i];
