@@ -1,6 +1,7 @@
 #include "matrix.h"
 #include <assert.h>
 #include "../utils/memory.h"
+#include "../../config.h"  // IWYU pragma: keep
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -110,11 +111,15 @@ void mat_mul(Matrix *out, const Matrix *a, const Matrix *b){
     //a->cols == b->rows
     int n = b->cols;
 
-    mat_zero(out);
-    //iterate through rows of a
+    //iterate through rows of a. rows are independent, so each thread owns
+    //whole output rows
+    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         float *orow = out->data + i * n;
         const float *arow = a->data + i * k;
+        for (int j = 0; j < n; j++){
+            orow[j] = 0.0f;
+        }
         //broadcast a[i][p] against the whole (contiguous) row p of b
         for (int p = 0; p < k; p++){
             float a_ip = arow[p];
@@ -136,7 +141,9 @@ void mat_mul_abt(Matrix *out, const Matrix *a, const Matrix *b){
     int k = a->cols;
     //a->cols == b->cols
     int n = b->rows;
-    
+
+    //output rows are independent (each is a fresh dot-product pass)
+    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         for (int j = 0; j < n; j++){
             float sum = 0.0f;
@@ -158,14 +165,17 @@ void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b){
     int k = a->rows;
     //a->rows==b->rows
     int n = b->cols;
-    mat_zero(out);
-    for (int p = 0; p < k; p++){
-        const float *arow = a->data + p * m;
-        const float *brow = b->data + p * n;
+    //row-per-thread layout: each thread owns whole output rows and walks p
+    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    for (int i = 0; i < m; i++){
+        float *orow = out->data + i * n;
+        for (int j = 0; j < n; j++){
+            orow[j] = 0.0f;
+        }
         //out[i][j] += a[p][i] * b[p][j]
-        for (int i = 0; i < m; i++){
-            float a_pi = arow[i];
-            float *orow = out->data + i * n;
+        for (int p = 0; p < k; p++){
+            float a_pi = a->data[p * m + i];
+            const float *brow = b->data + p * n;
             for (int j = 0; j < n; j++){
                 orow[j] += a_pi * brow[j];
             }
@@ -182,13 +192,15 @@ void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b){
     int k = a->rows;
     //a->rows==b->rows
     int n = b->cols;
-    for (int p = 0; p < k; p++){
-        const float *arow = a->data + p * m;
-        const float *brow = b->data + p * n;
+    //same row-per-thread layout as mat_mul_atb, but accumulating into
+    //existing out rows instead of zero-initializing them
+    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    for (int i = 0; i < m; i++){
+        float *orow = out->data + i * n;
         //out[i][j] += a[p][i] * b[p][j]
-        for (int i = 0; i < m; i++){
-            float a_pi = arow[i];
-            float *orow = out->data + i * n;
+        for (int p = 0; p < k; p++){
+            float a_pi = a->data[p * m + i];
+            const float *brow = b->data + p * n;
             for (int j = 0; j < n; j++){
                 orow[j] += a_pi * brow[j];
             }
@@ -220,6 +232,8 @@ void mat_relu_backward(Matrix *grad, const Matrix *pre_relu){
 //softmax activation function
 //row-wise softmax, each row becomes a probability distribution summing to 1
 void mat_softmax(Matrix *m){
+    //rows are independent probability distributions
+    #pragma omp parallel for if((long)m->rows*m->cols >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < m->rows; i++){
         //pointer to the start of row i
         float *row = m->data + i * m->cols;
@@ -252,6 +266,7 @@ void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float
     const float eps = 1e-5f;
 
     //iterate through rows
+    #pragma omp parallel for if((long)x->rows*cols >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < x->rows; i++){
         const float *xrow = x->data + i * cols;
         float *outrow = out->data + i * cols;

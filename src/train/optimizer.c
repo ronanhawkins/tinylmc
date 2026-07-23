@@ -11,6 +11,8 @@ typedef struct {
 
 //core per-element Adam update over a flat float array
 static void adam_apply(float *p, const float *dp, float *m, float *v, int n, const AdamHyper *h){
+    //fully disjoint per-element updates
+    #pragma omp parallel for if((long)n >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < n; i++){
         //moment estimates
         m[i] = h->b1 * m[i] + (1.0f - h->b1) * dp[i];

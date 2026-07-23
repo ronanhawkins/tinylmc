@@ -1,4 +1,5 @@
 #include "loss.h"
+#include "../../config.h"  // IWYU pragma: keep
 #include <math.h>
 
 //softmax for specific row
@@ -27,6 +28,8 @@ static void softmax_row(float *row, int n){
 void cross_entropy_loss(float *out_loss, Matrix *out_grad_logits, const Matrix *logits, const int *targets, int T){
     int V = logits->cols;
     float total = 0.0f;
+    //each position owns its grad_row
+    #pragma omp parallel for reduction(+:total) if((long)T*V >= OMP_ELEMENT_MIN_WORK)
     for (int t = 0; t < T; t++) {
         float *grad_row = out_grad_logits->data + t * V;
         

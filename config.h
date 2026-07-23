@@ -26,4 +26,9 @@
 #define ADAM_B2       0.999f
 #define ADAM_EPS      1e-8f
 
+// OpenMP tuning: a loop only runs multithreaded when its total work exceeds
+// these thresholds; below them thread dispatch costs more than it saves.
+#define OMP_MATMUL_MIN_WORK  (1L << 21)  // multiply-accumulates per matmul
+#define OMP_ELEMENT_MIN_WORK (1L << 14)  // elements per row-wise/element-wise loop
+
 #endif
