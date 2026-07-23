@@ -45,25 +45,17 @@ void attention_forward(int layer, int T, TransformerActivations *acts, const Tra
 
         //compute scores for the head, [T x T] at stride T
         mat_mul_abt(&scores, &Qh, &Kh);
-        mat_scale(&scores, inv_sqrt);
 
-        //causal mask (ensures pos i does not attend to position j where j > i)
+        //scale only the causal keep-region (row i: j <= i).
         for (int i = 0; i < T; i++){
-            for (int j = i + 1; j < T; j++) {
-                scores.data[i * T + j] = -1e9f;
+            float *srow = scores.data + i * T;
+            for (int j = 0; j <= i; j++){
+                srow[j] *= inv_sqrt;
             }
         }
 
-        //cache pre-softmax scores (cache block stride stays cfg->seq_len, region is T x T)
-        for (int i = 0; i < T; i++) {
-            for (int j = 0; j < T; j++) {
-                acts->attn_scores[layer]->data[(h * cfg->seq_len + i) * cfg->seq_len + j] =
-                    scores.data[i * T + j];
-            }
-        }
-
-        //softmax
-        mat_softmax(&scores);
+        //softmax over the keep-region, zeroing j > i (pos i may not attend to pos j > i).
+        mat_softmax_causal(&scores);
 
         //cache post-softmax score
         for (int i = 0; i < T; i++) {

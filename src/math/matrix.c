@@ -6,6 +6,11 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#else
+#define omp_in_parallel() 0
+#endif
 
 //allocate memory for new matrix
 Matrix *mat_alloc(int rows, int cols){
@@ -113,7 +118,7 @@ void mat_mul(Matrix *out, const Matrix *a, const Matrix *b){
 
     //iterate through rows of a. rows are independent, so each thread owns
     //whole output rows
-    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         float *orow = out->data + i * n;
         const float *arow = a->data + i * k;
@@ -143,7 +148,7 @@ void mat_mul_abt(Matrix *out, const Matrix *a, const Matrix *b){
     int n = b->rows;
 
     //output rows are independent (each is a fresh dot-product pass)
-    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         for (int j = 0; j < n; j++){
             float sum = 0.0f;
@@ -166,7 +171,7 @@ void mat_mul_atb(Matrix *out, const Matrix *a, const Matrix *b){
     //a->rows==b->rows
     int n = b->cols;
     //row-per-thread layout: each thread owns whole output rows and walks p
-    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         float *orow = out->data + i * n;
         for (int j = 0; j < n; j++){
@@ -194,7 +199,7 @@ void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b){
     int n = b->cols;
     //same row-per-thread layout as mat_mul_atb, but accumulating into
     //existing out rows instead of zero-initializing them
-    #pragma omp parallel for if((long)m*k*n >= OMP_MATMUL_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m*k*n >= OMP_MATMUL_MIN_WORK)
     for (int i = 0; i < m; i++){
         float *orow = out->data + i * n;
         //out[i][j] += a[p][i] * b[p][j]
@@ -233,7 +238,7 @@ void mat_relu_backward(Matrix *grad, const Matrix *pre_relu){
 //row-wise softmax, each row becomes a probability distribution summing to 1
 void mat_softmax(Matrix *m){
     //rows are independent probability distributions
-    #pragma omp parallel for if((long)m->rows*m->cols >= OMP_ELEMENT_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m->rows*m->cols >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < m->rows; i++){
         //pointer to the start of row i
         float *row = m->data + i * m->cols;
@@ -258,6 +263,41 @@ void mat_softmax(Matrix *m){
     }
 }
 
+//causal row-wise softmax: row i is normalized over its first i+1 entries only,
+//entries above the diagonal are set to 0. used for masked attention scores
+//the masked triangle never gets an expf call (it would softmax to 0 anyway)
+void mat_softmax_causal(Matrix *m){
+    //rows are independent probability distributions
+    #pragma omp parallel for if(!omp_in_parallel() && (long)m->rows*m->cols >= OMP_ELEMENT_MIN_WORK)
+    for (int i = 0; i < m->rows; i++){
+        float *row = m->data + i * m->cols;
+        //positions 0..i may attend
+        int keep = i + 1;
+
+        //find max over the keep-region
+        float max = row[0];
+        for (int j = 1; j < keep; j++){
+            if (row[j] > max) max = row[j];
+        }
+
+        //exp + sum over the keep-region
+        float sum = 0.0f;
+        for (int j = 0; j < keep; j++){
+            row[j] = expf(row[j] - max);
+            sum += row[j];
+        }
+
+        //normalize the keep-region, zero the masked tail
+        float inv_sum = 1.0f / sum;
+        for (int j = 0; j < keep; j++){
+            row[j] *= inv_sum;
+        }
+        for (int j = keep; j < m->cols; j++){
+            row[j] = 0.0f;
+        }
+    }
+}
+
 //layernorm normalizes each row to have mean of 0 and stddev of 1, then applying a learned scale and shift (gamma,beta)
 void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float *beta, float *mean_buf, float *rstd_buf){
     assert(out->rows == x->rows && out->cols == x->cols);
@@ -266,7 +306,7 @@ void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float
     const float eps = 1e-5f;
 
     //iterate through rows
-    #pragma omp parallel for if((long)x->rows*cols >= OMP_ELEMENT_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)x->rows*cols >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < x->rows; i++){
         const float *xrow = x->data + i * cols;
         float *outrow = out->data + i * cols;

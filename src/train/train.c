@@ -12,6 +12,11 @@
 #include <string.h>
 #ifdef _OPENMP
 #include <omp.h>
+#else
+//serial build: same code runs with 1 thread, omp pragmas are no-ops
+#define omp_get_max_threads() 1
+#define omp_get_thread_num() 0
+#define omp_get_num_threads() 1
 #endif
 
 //verify file exists
@@ -23,24 +28,47 @@ static int file_exists(const char *path){
 
 //one optimization step over a full batch already sitting in inputs/targets.
 //returns mean loss over the batch.
-//grads accumulate across items, so zero ONCE here before the item loop
-static float train_step(TransformerWeights *w, TransformerGrads *grads, TransformerActivations *acts, ForwardScratch *fs, BackwardScratch *bs, AdamState *adam, const int *inputs, const int *targets, Matrix *grad_logits, const TransformerConfig *cfg){
-    model_grads_zero(grads, cfg);
+//batch items are independent until the optimizer step, so they run in parallel
+static float train_step(TransformerWeights *w, TransformerGrads *grads, AdamState *adam, TransformerActivations **acts, ForwardScratch **fs, BackwardScratch **bs, TransformerGrads **gpriv, Matrix **grad_logits, const int *inputs, const int *targets, int nthreads, const TransformerConfig *cfg){
     float total_loss = 0.0f;
+    int nused = 1;
 
-    for (int i = 0; i < BATCH_SIZE; i++){
-        const int *in_i  = inputs  + (size_t)i * SEQ_LEN;
-        const int *tgt_i = targets + (size_t)i * SEQ_LEN;
+    //num_threads(nthreads) keeps every tid in range of the workspace slots:
+    //without it the region spawns omp_get_max_threads() threads, which can
+    //exceed the allocated slots (e.g. OMP_NUM_THREADS=32 -> tid 16..31
+    //indexing past 16 slots = heap overflow)
+    #pragma omp parallel num_threads(nthreads) reduction(+:total_loss)
+    {
+        int tid = omp_get_thread_num();
+        //actual team size: dynamic adjustment (OMP_DYNAMIC) may legally deliver
+        //fewer threads than requested, and only slots [0, nused) then hold this
+        //step's grads, so reduce over nused rather than nthreads
+        #pragma omp single
+        nused = omp_get_num_threads();
 
-        model_forward(acts, in_i, SEQ_LEN, w, cfg, fs);
-        float loss;
-        cross_entropy_loss(&loss, grad_logits, acts->logits, tgt_i, SEQ_LEN);
-        total_loss += loss;
+        //grads accumulate across this thread's items, so zero ONCE here
+        TransformerGrads *g = gpriv[tid];
+        model_grads_zero(g, cfg);
 
-        //fold the 1/BATCH_SIZE batch-mean into the seed. backward is linear in
-        //grad_logits, so accumulating these scaled seeds == scaling the summed grads once.
-        mat_scale(grad_logits, 1.0f / (float)BATCH_SIZE);
-        model_backward(grads, acts, in_i, SEQ_LEN, w, cfg, bs, grad_logits);
+        #pragma omp for schedule(static)
+        for (int i = 0; i < BATCH_SIZE; i++){
+            const int *in_i  = inputs  + (size_t)i * SEQ_LEN;
+            const int *tgt_i = targets + (size_t)i * SEQ_LEN;
+
+            model_forward(acts[tid], in_i, SEQ_LEN, w, cfg, fs[tid]);
+            float loss;
+            cross_entropy_loss(&loss, grad_logits[tid], acts[tid]->logits, tgt_i, SEQ_LEN,
+                               1.0f / ((float)SEQ_LEN * (float)BATCH_SIZE));
+            total_loss += loss;
+
+            model_backward(g, acts[tid], in_i, SEQ_LEN, w, cfg, bs[tid], grad_logits[tid]);
+        }
+    }
+
+    //fold the per-thread partial grads together, then one Adam step
+    model_grads_zero(grads, cfg);
+    for (int t = 0; t < nused; t++){
+        model_grads_add_inplace(grads, gpriv[t], cfg);
     }
 
     adam_step(w, grads, adam, cfg, LEARNING_RATE);
@@ -105,17 +133,31 @@ void train_mode(int argc, char **argv){
         model_init_weights(w, &cfg);
     }
 
-    //optimizer + workspaces (allocate once, reuse every step)
+    //optimizer + shared gradient buffer (allocate once, reuse every step)
     AdamState *adam = adam_init(&cfg);
     TransformerGrads *grads = model_alloc(&cfg);
-    TransformerActivations *acts = model_acts_alloc(&cfg);
-    ForwardScratch *fs = scratch_alloc(&cfg);
-    BackwardScratch *bs = backward_scratch_alloc(&cfg);
 
-    //batch buffers + grad_logits, reused across steps and items
+    //per-thread workspaces for the parallel batch loop, thread t uses slot t
+    //(capped at BATCH_SIZE, extra slots never touched)
+    int nw = omp_get_max_threads();
+    if (nw > BATCH_SIZE) nw = BATCH_SIZE;
+    printf("training with up to %d workspace slots (batch %d)\n", nw, BATCH_SIZE);
+    TransformerActivations **acts = safe_malloc((size_t)nw * sizeof(*acts));
+    ForwardScratch      **fs    = safe_malloc((size_t)nw * sizeof(*fs));
+    BackwardScratch     **bs    = safe_malloc((size_t)nw * sizeof(*bs));
+    TransformerGrads    **gpriv = safe_malloc((size_t)nw * sizeof(*gpriv));
+    Matrix              **grad_logits = safe_malloc((size_t)nw * sizeof(*grad_logits));
+    for (int t = 0; t < nw; t++){
+        acts[t] = model_acts_alloc(&cfg);
+        fs[t] = scratch_alloc(&cfg);
+        bs[t] = backward_scratch_alloc(&cfg);
+        gpriv[t] = model_alloc(&cfg);
+        grad_logits[t] = mat_alloc(SEQ_LEN, cfg.vocab_size);
+    }
+
+    //batch buffers, reused across steps
     int *inputs  = safe_malloc((size_t)BATCH_SIZE * SEQ_LEN * sizeof(int));
     int *targets = safe_malloc((size_t)BATCH_SIZE * SEQ_LEN * sizeof(int));
-    Matrix *grad_logits = mat_alloc(SEQ_LEN, cfg.vocab_size);
 
     if (overfit){
         //one fixed batch, trained repeatedly, loss should fall toward ~0.
@@ -125,7 +167,7 @@ void train_mode(int argc, char **argv){
 
         get_batch(data, inputs, targets, BATCH_SIZE, SEQ_LEN);
         for (int step = 0; step < steps; step++){
-            float loss = train_step(w, grads, acts, fs, bs, adam, inputs, targets, grad_logits, &cfg);
+            float loss = train_step(w, grads, adam, acts, fs, bs, gpriv, grad_logits, inputs, targets, nw, &cfg);
             if (step % 10 == 0) printf("step %4d  loss %.4f\n", step, loss);
         }
         model_save(w, &cfg, ckpt_path);
@@ -140,7 +182,7 @@ void train_mode(int argc, char **argv){
         for (int epoch = 0; epoch < epochs; epoch++){
             for (int step = 0; step < steps_per_epoch; step++){
                 get_batch(data, inputs, targets, BATCH_SIZE, SEQ_LEN);
-                float loss = train_step(w, grads, acts, fs, bs, adam, inputs, targets, grad_logits, &cfg);
+                float loss = train_step(w, grads, adam, acts, fs, bs, gpriv, grad_logits, inputs, targets, nw, &cfg);
 
                 if (global_step % 10 == 0)
                     printf("epoch %d  step %d  loss %.4f\n", epoch, step, loss);
@@ -156,12 +198,20 @@ void train_mode(int argc, char **argv){
     }
 
     //cleanup
-    mat_free(grad_logits);
+    for (int t = 0; t < nw; t++){
+        mat_free(grad_logits[t]);
+        model_free(gpriv[t], &cfg);
+        backward_scratch_free(bs[t]);
+        scratch_free(fs[t]);
+        model_acts_free(acts[t], &cfg);
+    }
+    free(grad_logits);
+    free(gpriv);
+    free(bs);
+    free(fs);
+    free(acts);
     free(inputs);
     free(targets);
-    backward_scratch_free(bs);
-    scratch_free(fs);
-    model_acts_free(acts, &cfg);
     model_free(grads, &cfg);
     adam_free(adam, &cfg);
     model_free(w, &cfg);

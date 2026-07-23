@@ -584,7 +584,7 @@ static double model_loss(const void *ctx){
     const ModelContext *c = ctx;
     float loss;
     model_forward(c->acts, c->tokens, c->T, c->w, c->cfg, c->fs);
-    cross_entropy_loss(&loss, c->scratch_grad, c->acts->logits, c->targets, c->T);
+    cross_entropy_loss(&loss, c->scratch_grad, c->acts->logits, c->targets, c->T, 1.0f / (float)c->T);
     return (double)loss;
 }
 
@@ -639,7 +639,7 @@ static void check_model(void){
     //analytical: clean forward, loss, zero grads, one backward pass
     float loss;
     model_forward(acts, tokens, T, w, &cfg, fs);
-    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
+    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T, 1.0f / (float)T);
     model_grads_zero(g, &cfg);
     model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
 
@@ -698,8 +698,8 @@ static void check_accum(void){
     //one clean forward, both backward passes below read this same acts
     float loss;
     model_forward(acts, tokens, T, w, &cfg, fs);
-    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
- 
+    cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T, 1.0f / (float)T);
+
     //element 0 of each site the accumulation fix touched
     float *site[9]; const char *nm[9]; int n = 0;
     #define S(p,name) do{ site[n] = (p); nm[n] = (name); n++; }while(0)

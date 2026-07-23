@@ -151,6 +151,8 @@ ForwardScratch *scratch_alloc(const TransformerConfig *cfg);
 // initialization
 void model_init_weights(TransformerWeights *w, const TransformerConfig *cfg);
 void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg);
+//accumulate src gradients onto dst, elementwise over every tensor
+void model_grads_add_inplace(TransformerGrads *dst, const TransformerGrads *src, const TransformerConfig *cfg);
 
 // save/load
 void model_save(const TransformerWeights *w, const TransformerConfig *cfg, const char *path);

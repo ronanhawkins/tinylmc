@@ -1,9 +1,15 @@
 #include "loss.h"
 #include "../../config.h"  // IWYU pragma: keep
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#else
+#define omp_in_parallel() 0
+#endif
 
-//softmax for specific row
-static void softmax_row(float *row, int n){
+//softmax front half: subtract the row max, exponentiate in place, return the
+//sum of the exponentiated values (the normalize pass is left to the caller)
+static float softmax_exp_sum(float *row, int n){
     //find row max to stabilize exp
     float max = row[0];
     for (int j = 1; j < n; j++){
@@ -16,40 +22,35 @@ static void softmax_row(float *row, int n){
         row[j] = expf(row[j] - max);
         sum += row[j];
     }
-
-    //normalize so the row sums to 1
-    for (int j = 0; j < n; j++){
-        row[j] /= sum;
-    }
+    return sum;
 }
 
 //cross-entropy loss over T positions
-//fills out_grad_logits with the gradient of loss with respect to logits
-void cross_entropy_loss(float *out_loss, Matrix *out_grad_logits, const Matrix *logits, const int *targets, int T){
+//fills out_grad_logits with (softmax - onehot) * grad_scale.
+void cross_entropy_loss(float *out_loss, Matrix *out_grad_logits, const Matrix *logits, const int *targets, int T, float grad_scale){
     int V = logits->cols;
     float total = 0.0f;
     //each position owns its grad_row
-    #pragma omp parallel for reduction(+:total) if((long)T*V >= OMP_ELEMENT_MIN_WORK)
+    #pragma omp parallel for reduction(+:total) if(!omp_in_parallel() && (long)T*V >= OMP_ELEMENT_MIN_WORK)
     for (int t = 0; t < T; t++) {
         float *grad_row = out_grad_logits->data + t * V;
-        
-        //copy this position's logits into grad_row, then softmax in place -> probs
+
+        //copy this position's logits into grad_row, then exp in place
         for (int j = 0; j < V; j++){
             grad_row[j] = logits->data[t * V + j];
         }
-        softmax_row(grad_row, V);
+        float sum = softmax_exp_sum(grad_row, V);
 
-        //loss for this position is -log(prob assigned to correct token)
+        //loss for this position: -log(p_tgt) = log(sum) - log(e_tgt)
         int tgt = targets[t];
-        total += -logf(grad_row[tgt]);
+        total += logf(sum) - logf(grad_row[tgt]);
 
-        //gradient is prob - 1
-        grad_row[tgt] -= 1.0f;
-
-        //average over T positions
+        //fused gradient pass: p_j * grad_scale, with p_j = e_j / sum
+        float f = grad_scale / sum;
         for (int j = 0; j < V; j++){
-            grad_row[j] /= (float)T;
+            grad_row[j] *= f;
         }
+        grad_row[tgt] -= grad_scale;
     }
     //mean cross-entropy across positions
     *out_loss = total / (float)T;

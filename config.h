@@ -20,7 +20,7 @@
 #define SEQ_LEN       64
 
 // Training
-#define BATCH_SIZE    16
+#define BATCH_SIZE    14
 #define LEARNING_RATE 3e-4f
 #define ADAM_B1       0.9f
 #define ADAM_B2       0.999f

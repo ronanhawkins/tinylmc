@@ -7,6 +7,11 @@
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#ifdef _OPENMP
+#include <omp.h>
+#else
+#define omp_in_parallel() 0
+#endif
 #include "attention.h"
 #include "ffn.h"
 #include "layernorm.h"
@@ -263,6 +268,57 @@ void model_grads_zero(TransformerGrads *g, const TransformerConfig *cfg) {
 
     for (size_t i = 0; i < (size_t)cfg->vocab_size * cfg->d_model; i++) {
         g->unembed->data[i] = 0.0f;
+    }
+}
+
+//accumulate src gradients onto dst (dst += src), elementwise over every tensor.
+//same walk as model_grads_zero; used to fold per-thread partial grads together
+void model_grads_add_inplace(TransformerGrads *dst, const TransformerGrads *src, const TransformerConfig *cfg) {
+    for (int l = 0; l < cfg->n_layers; l++) {
+        for (size_t i = 0; i < (size_t)cfg->d_model * cfg->d_model; i++){
+            dst->attn_Wq[l]->data[i] += src->attn_Wq[l]->data[i];
+            dst->attn_Wk[l]->data[i] += src->attn_Wk[l]->data[i];
+            dst->attn_Wv[l]->data[i] += src->attn_Wv[l]->data[i];
+            dst->attn_Wo[l]->data[i] += src->attn_Wo[l]->data[i];
+        }
+        for (size_t i = 0; i < (size_t)cfg->d_ff * cfg->d_model; i++) {
+            dst->ffn_W1[l]->data[i] += src->ffn_W1[l]->data[i];
+            dst->ffn_W2[l]->data[i] += src->ffn_W2[l]->data[i];
+        }
+
+        for(int d = 0; d < cfg->d_model; d++) {
+            dst->attn_ln_gamma[l][d] += src->attn_ln_gamma[l][d];
+            dst->attn_ln_beta[l][d]  += src->attn_ln_beta[l][d];
+
+            dst->ffn_ln_gamma[l][d] += src->ffn_ln_gamma[l][d];
+            dst->ffn_ln_beta[l][d]  += src->ffn_ln_beta[l][d];
+            dst->ffn_b2[l][d]       += src->ffn_b2[l][d];
+        }
+
+        for(int d = 0; d < cfg->d_ff; d++) {
+            dst->ffn_b1[l][d] += src->ffn_b1[l][d];
+        }
+    }
+
+    //the two vocab-sized tables dominate the walk: let them parallelize
+    size_t vtbl = (size_t)cfg->vocab_size * cfg->d_model;
+    #pragma omp parallel for if(!omp_in_parallel() && (long)vtbl >= OMP_ELEMENT_MIN_WORK)
+    for (size_t i = 0; i < vtbl; i++) {
+        dst->token_embed->data[i] += src->token_embed->data[i];
+    }
+
+    for (size_t i = 0; i < (size_t)cfg->seq_len * cfg->d_model; i++) {
+        dst->pos_embed->data[i] += src->pos_embed->data[i];
+    }
+
+    for (int i = 0; i < cfg->d_model; i++) {
+        dst->final_ln_gamma[i] += src->final_ln_gamma[i];
+        dst->final_ln_beta[i]  += src->final_ln_beta[i];
+    }
+
+    #pragma omp parallel for if(!omp_in_parallel() && (long)vtbl >= OMP_ELEMENT_MIN_WORK)
+    for (size_t i = 0; i < vtbl; i++) {
+        dst->unembed->data[i] += src->unembed->data[i];
     }
 }
 

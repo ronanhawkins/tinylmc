@@ -3,25 +3,32 @@
 #include "../utils/memory.h"
 #include <math.h>
 #include <stdlib.h>
+#ifdef _OPENMP
+#include <omp.h>
+#else
+#define omp_in_parallel() 0
+#endif
 
 //step constants for helper functions
+//inv_bc1/inv_bc2 and lr_inv_bc1 are hoisted reciprocals, the per-element loop
+//then needs only multiplies instead of division
 typedef struct {
     float lr, b1, b2, bc1, bc2;
+    float inv_bc1, inv_bc2, lr_inv_bc1;
 } AdamHyper;
 
 //core per-element Adam update over a flat float array
 static void adam_apply(float *p, const float *dp, float *m, float *v, int n, const AdamHyper *h){
     //fully disjoint per-element updates
-    #pragma omp parallel for if((long)n >= OMP_ELEMENT_MIN_WORK)
+    #pragma omp parallel for if(!omp_in_parallel() && (long)n >= OMP_ELEMENT_MIN_WORK)
     for (int i = 0; i < n; i++){
         //moment estimates
         m[i] = h->b1 * m[i] + (1.0f - h->b1) * dp[i];
         v[i] = h->b2 * v[i] + (1.0f - h->b2) * dp[i] * dp[i];
-        //bias-corrected
-        float m_hat = m[i] / h->bc1;
-        float v_hat = v[i] / h->bc2;
-        //parameter step
-        p[i] -= h->lr * m_hat / (sqrtf(v_hat) + ADAM_EPS);
+        //bias-corrected second moment
+        float v_hat = v[i] * h->inv_bc2;
+        //parameter step (lr/bc1 is pre-folded)
+        p[i] -= h->lr_inv_bc1 * m[i] / (sqrtf(v_hat) + ADAM_EPS);
     }
 }
 
@@ -53,6 +60,9 @@ void adam_step(TransformerWeights *w, const TransformerGrads *g, AdamState *s, c
     h.b2  = ADAM_B2;
     h.bc1 = 1.0f - powf(ADAM_B1, (float)s->t);   //first-moment bias correction
     h.bc2 = 1.0f - powf(ADAM_B2, (float)s->t);   //second-moment bias correction
+    h.inv_bc1 = 1.0f / h.bc1;
+    h.inv_bc2 = 1.0f / h.bc2;
+    h.lr_inv_bc1 = lr * h.inv_bc1;
 
     TransformerWeights *m = s->m;
     TransformerWeights *v = s->v;

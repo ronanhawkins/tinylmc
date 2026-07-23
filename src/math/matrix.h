@@ -32,6 +32,7 @@ void mat_mul_atb_acc(Matrix *out, const Matrix *a, const Matrix *b);
 void mat_relu(Matrix *m);
 void mat_relu_backward(Matrix *grad, const Matrix *pre_relu);
 void mat_softmax(Matrix *m);
+void mat_softmax_causal(Matrix *m);
 void mat_layernorm(Matrix *out, const Matrix *x, const float *gamma, const float *beta, float *mean_buf, float *rstd_buf);
 void mat_layernorm_backward(Matrix *dx, float *dgamma, float *dbeta, const Matrix *dout, const Matrix *x, const float *mean_buf, const float *rstd_buf, const float *gamma);
 
