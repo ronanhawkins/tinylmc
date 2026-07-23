@@ -12,12 +12,12 @@
 #define MANIFEST_PATH "data/files.txt"
 
 // Model architecture
-#define D_MODEL       64
-#define D_FF          256
-#define N_HEADS       4
-#define D_HEAD        16
-#define N_LAYERS      2
-#define SEQ_LEN       64
+#define D_MODEL       256
+#define D_FF          1024
+#define N_HEADS       8
+#define D_HEAD        32
+#define N_LAYERS      6
+#define SEQ_LEN       256
 
 // Training
 #define BATCH_SIZE    14
