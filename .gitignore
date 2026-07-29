@@ -9,6 +9,7 @@ slm
 # Editor configs
 .vscode/
 .idea/
+.claude
 
 # Dependencies
 node_modules/
