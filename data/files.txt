@@ -1,1 +1,1 @@
-data/slice.txt
+data/train.csv
