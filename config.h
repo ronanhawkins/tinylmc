@@ -18,7 +18,6 @@
 #define D_HEAD        16
 #define N_LAYERS      2
 #define SEQ_LEN       64
-#define VOCAB_MAX     4096
 
 // Training
 #define BATCH_SIZE    14
