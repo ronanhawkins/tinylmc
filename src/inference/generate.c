@@ -1,6 +1,7 @@
 #include "generate.h"
 #include "../utils/memory.h"
 #include "../utils/random.h"
+#include "../quantization/quantize.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,8 +178,11 @@ void generate_mode(int argc, char **argv){
     TransformerConfig cfg = model_config_default();
     cfg.vocab_size = vocab->vocab_size;
 
-    //weights (model_load rejects a config mismatch, e.g. wrong vocab)
-    TransformerWeights *w = model_load(ckpt_path, &cfg);
+    //weights (model_load rejects a config mismatch, e.g. wrong vocab).
+    //a quantized checkpoint is spotted by its magic and dequantised on load.
+    TransformerWeights *w = quant_is_quantized(ckpt_path)
+                          ? quant_load(ckpt_path, &cfg)
+                          : model_load(ckpt_path, &cfg);
     if (w == NULL){
         fprintf(stderr, "generate: failed to load checkpoint %s\n", ckpt_path);
         return;
