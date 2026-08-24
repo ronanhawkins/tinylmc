@@ -558,7 +558,7 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
 }
 
 //full forward pass
-void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch){
+void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch, int last_only){
 
     //activations and scratch are sized for the full sequence length; a forward runs on
     //the top T rows (generation grows the context one token at a time)
@@ -601,8 +601,10 @@ void model_forward(TransformerActivations *acts, const int *tokens, int T, const
 
     //final layernorm then project to vocabulary logits
     layernorm_forward(0, LN_FINAL, x, T, acts, w);
-    //[T x d_model] @ [d_model x vocab] -> logits (first T rows)
-    Matrix logv = mat_top(acts->logits, T);
-    Matrix lnf  = mat_top(acts->final_ln_out, T);
+    //under last_only only row T-1 is projected
+    int r0 = last_only ? T - 1 : 0;
+    int nrows = last_only ? 1 : T;
+    Matrix logv = mat_rows(acts->logits, r0, nrows);
+    Matrix lnf  = mat_rows(acts->final_ln_out, r0, nrows);
     mat_mul(&logv, &lnf, w->unembed);
 }

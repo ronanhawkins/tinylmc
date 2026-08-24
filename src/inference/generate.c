@@ -106,7 +106,8 @@ void generate(const TransformerWeights *w, const Vocab *v, const TransformerConf
         int T = (len < cfg->seq_len) ? len : cfg->seq_len;
         const int *window = history + (len - T);
 
-        model_forward(acts, window, T, w, cfg, fs);
+        //last_only: only row T-1 of the logits is sampled from, so skip projecting the rest
+        model_forward(acts, window, T, w, cfg, fs, 1);
 
         //only the last position predicts the next token
         float *logits = acts->logits->data + (size_t)(T - 1) * cfg->vocab_size;

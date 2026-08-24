@@ -583,7 +583,7 @@ typedef struct {
 static double model_loss(const void *ctx){
     const ModelContext *c = ctx;
     float loss;
-    model_forward(c->acts, c->tokens, c->T, c->w, c->cfg, c->fs);
+    model_forward(c->acts, c->tokens, c->T, c->w, c->cfg, c->fs, 0);
     cross_entropy_loss(&loss, c->scratch_grad, c->acts->logits, c->targets, c->T);
     return (double)loss;
 }
@@ -638,7 +638,7 @@ static void check_model(void){
 
     //analytical: clean forward, loss, zero grads, one backward pass
     float loss;
-    model_forward(acts, tokens, T, w, &cfg, fs);
+    model_forward(acts, tokens, T, w, &cfg, fs, 0);
     cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
     model_grads_zero(g, &cfg);
     model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
@@ -697,7 +697,7 @@ static void check_accum(void){
  
     //one clean forward, both backward passes below read this same acts
     float loss;
-    model_forward(acts, tokens, T, w, &cfg, fs);
+    model_forward(acts, tokens, T, w, &cfg, fs, 0);
     cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
  
     //element 0 of each site the accumulation fix touched
