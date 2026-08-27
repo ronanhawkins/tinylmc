@@ -2,7 +2,7 @@
 #include <assert.h>
 
 
-void layernorm_forward(int layer_idx, LNType type, const Matrix *x, int T, TransformerActivations *acts, const TransformerWeights *w){
+void layernorm_forward(int layer_idx, LNType type, const Matrix *x, int t0, int T, TransformerActivations *acts, const TransformerWeights *w){
 
     const float *gamma;
     const float *beta;
@@ -37,7 +37,7 @@ void layernorm_forward(int layer_idx, LNType type, const Matrix *x, int T, Trans
             return;
     }
     // normalize only the first T rows; mean/rstd for rows >= T are left untouched
-    Matrix xv   = mat_top(x, T);
-    Matrix outv = mat_top(out, T);
-    mat_layernorm(&outv, &xv, gamma, beta, mean_buf, rstd_buf);
+    Matrix xv   = mat_rows(x, t0, T - t0);
+    Matrix outv = mat_rows(out, t0, T - t0);
+    mat_layernorm(&outv, &xv, gamma, beta, mean_buf + t0, rstd_buf + t0);
 }

@@ -262,7 +262,7 @@ void model_backward(TransformerGrads *g, const TransformerActivations *acts, con
     assert(T == cfg->seq_len);
 
     // recompute the embedding output (layer-0 LN_ATT input); cheap, avoids caching
-    embed_forward(bs->embed_out, tokens, T, w);
+    embed_forward(bs->embed_out, tokens, 0, T, w);
 
     // unembed:  logits = final_ln_out @ unembed
     unembed_backward(g, bs->d_final_ln, grad_logits, acts, w);

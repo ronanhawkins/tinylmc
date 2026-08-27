@@ -546,9 +546,9 @@ size_t model_param_count(const TransformerWeights *w, const TransformerConfig *c
 }
 
 //forward embedding
-void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeights *w){
+void embed_forward(Matrix *out, const int *tokens, int t0, int T, const TransformerWeights *w){
     int d_model = w->token_embed->cols;
-    for (int t = 0; t < T; t++) {
+    for (int t = t0; t < T; t++) {
         int tok = tokens[t];
         assert(tok >= 0 && tok < w->token_embed->rows);
         for (int d = 0; d < d_model; d++) {
@@ -558,15 +558,16 @@ void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeigh
 }
 
 //full forward pass
-void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch, int last_only){
+void model_forward(TransformerActivations *acts, const int *tokens, int t0, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch, int last_only){
 
     //activations and scratch are sized for the full sequence length; a forward runs on
     //the top T rows (generation grows the context one token at a time)
     assert(T >= 1 && T <= cfg->seq_len);
+    assert(t0 >= 0 && t0 < T);
 
     //embedding output from input tokens
     Matrix *x0 = scratch->embed_out;
-    embed_forward(x0, tokens, T, w);
+    embed_forward(x0, tokens, t0, T, w);
 
     //x points at the current residual output of different sublayers, starts at embeddings (x0) then resid1, etc.
     Matrix *x = x0;
@@ -574,33 +575,33 @@ void model_forward(TransformerActivations *acts, const int *tokens, int T, const
     for (int l = 0; l < cfg->n_layers; l++) {
         //attention sublayer
         //normalize -> ln1_out[l]
-        layernorm_forward(l, LN_ATT, x, T, acts, w);
+        layernorm_forward(l, LN_ATT, x, t0, T, acts, w);
         //attend -> attn_out[l]
-        attention_forward(l, T, acts, w, cfg, scratch);
+        attention_forward(l, t0, T, acts, w, cfg, scratch);
         //residual: x + attn_out (first T rows)
-        Matrix r1 = mat_top(acts->resid1[l], T);
-        Matrix xv = mat_top(x, T);
-        Matrix av = mat_top(acts->attn_out[l], T);
+        Matrix r1 = mat_rows(acts->resid1[l], t0, T - t0);
+        Matrix xv = mat_rows(x, t0, T - t0);
+        Matrix av = mat_rows(acts->attn_out[l], t0, T - t0);
         mat_add(&r1, &xv, &av);
         //stream moves forward
         x = acts->resid1[l];
 
         //ffn sublayer
         //normalize -> ln2_out[l]
-        layernorm_forward(l, LN_FFN, x, T, acts, w);
+        layernorm_forward(l, LN_FFN, x, t0, T, acts, w);
         //transform -> ffn_out[l]
-        ffn_forward(l, T, acts, w);
+        ffn_forward(l, t0, T, acts, w);
         //residual: x + ffn_out (first T rows)
-        Matrix r2 = mat_top(acts->resid2[l], T);
-        Matrix xv2 = mat_top(x, T);
-        Matrix fv  = mat_top(acts->ffn_out[l], T);
+        Matrix r2 = mat_rows(acts->resid2[l], t0, T - t0);
+        Matrix xv2 = mat_rows(x, t0, T - t0);
+        Matrix fv  = mat_rows(acts->ffn_out[l], t0, T - t0);
         mat_add(&r2, &xv2, &fv);
         //stream moves forward
         x = acts->resid2[l];
     }
 
     //final layernorm then project to vocabulary logits
-    layernorm_forward(0, LN_FINAL, x, T, acts, w);
+    layernorm_forward(0, LN_FINAL, x, t0, T, acts, w);
     //under last_only only row T-1 is projected
     int r0 = last_only ? T - 1 : 0;
     int nrows = last_only ? 1 : T;

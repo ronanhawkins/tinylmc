@@ -29,7 +29,7 @@ static float train_step(TransformerWeights *w, TransformerGrads *grads, Transfor
         const int *in_i  = inputs  + (size_t)i * SEQ_LEN;
         const int *tgt_i = targets + (size_t)i * SEQ_LEN;
 
-        model_forward(acts, in_i, SEQ_LEN, w, cfg, fs, 0);
+        model_forward(acts, in_i, 0, SEQ_LEN, w, cfg, fs, 0);
         float loss;
         cross_entropy_loss(&loss, grad_logits, acts->logits, tgt_i, SEQ_LEN);
         total_loss += loss;

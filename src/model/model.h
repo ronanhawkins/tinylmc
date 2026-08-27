@@ -173,11 +173,11 @@ void scratch_free(ForwardScratch *s);
 // count number of trainable parameters
 size_t model_param_count(const TransformerWeights *w, const TransformerConfig *cfg);
 
-void embed_forward(Matrix *out, const int *tokens, int T, const TransformerWeights *w);
-//full forward pass.
+void embed_forward(Matrix *out, const int *tokens, int t0, int T, const TransformerWeights *w);
+//full forward pass over rows t0..T-1
 //last_only=1 computes logits for the final position only (row T-1); rows 0..T-2 of
 //acts->logits are left holding whatever was there before. Only generation may use it —
 //anything reading the full logits block (loss, backward, grad_check) must pass 0.
-void model_forward(TransformerActivations *acts, const int *tokens, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch, int last_only);
+void model_forward(TransformerActivations *acts, const int *tokens, int t0, int T, const TransformerWeights *w, const TransformerConfig *cfg, ForwardScratch *scratch, int last_only);
 
 #endif

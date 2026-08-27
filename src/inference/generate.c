@@ -102,13 +102,21 @@ void generate(const TransformerWeights *w, const Vocab *v, const TransformerConf
     for (int t = 0; t < prompt_len; t++) printf("%s ", v->idx_to_word[prompt_tokens[t]]);
     fflush(stdout);
 
+    //kv cache
+    const int *prev_window = NULL;
+    int prev_T = 0;
+
     for (int i = 0; i < max_new_tokens; i++){
         //condition on the last T tokens (T grows until it caps at seq_len)
         int T = (len < cfg->seq_len) ? len : cfg->seq_len;
         const int *window = history + (len - T);
 
+        //an unmoved window start means the cached rows still line up
+        int t0 = (window == prev_window) ? prev_T : 0;
         //last_only: only row T-1 of the logits is sampled from, so skip projecting the rest
-        model_forward(acts, window, T, w, cfg, fs, 1);
+        model_forward(acts, window, t0, T, w, cfg, fs, 1);
+        prev_window = window;
+        prev_T = T;
 
         //only the last position predicts the next token
         float *logits = acts->logits->data + (size_t)(T - 1) * cfg->vocab_size;

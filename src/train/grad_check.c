@@ -192,7 +192,7 @@ typedef struct {
 static double ffn_loss(const void *ctx){
     const FFNContext *c = ctx;
     //writes acts->ffn_h[0], acts->ffn_out[0]
-    ffn_forward(0, c->T, c->acts, c->w);
+    ffn_forward(0, 0, c->T, c->acts, c->w);
     const Matrix *out = c->acts->ffn_out[0];
     double L = 0.0;
     int n = out->rows * out->cols;
@@ -245,7 +245,7 @@ static void check_ffn(void){
 
     //analytical first, clean forward populates ffn_h (relu mask), then backward,
     //before the sweep clobbers ffn_h through ffn_loss
-    ffn_forward(0, T, &acts, &w);
+    ffn_forward(0, 0, T, &acts, &w);
     ffn_backward(0, d_ln2_out, d_h, Wseed, &acts, &w, &g);
 
     FFNContext c = { &acts, &w, Wseed, T };
@@ -284,7 +284,7 @@ typedef struct {
 //recomputes the full attention forward
 static double attention_loss(const void *ctx){
     const AttnContext *c = ctx;
-    attention_forward(0, c->cfg->seq_len, c->acts, c->w, c->cfg, c->fscratch);
+    attention_forward(0, 0, c->cfg->seq_len, c->acts, c->w, c->cfg, c->fscratch);
     const Matrix *out = c->acts->attn_out[0];
     double L = 0.0;
     int n = out->rows * out->cols;
@@ -351,7 +351,7 @@ static void check_attention(void){
 
     //analytical first, clean forward populates Q/K/V/weights caches, then backward,
     //before the sweep clobbers them through attention_loss
-    attention_forward(0, T, &acts, &w, &cfg, fscratch);
+    attention_forward(0, 0, T, &acts, &w, &cfg, fscratch);
     attention_backward(0, d_ln1_out, Wseed, &acts, &w, &cfg, &g, bs);
 
     AttnContext c = { &acts, &w, &cfg, fscratch, Wseed };
@@ -389,7 +389,7 @@ typedef struct {
 //L = sum(ln_out .* W); recomputes the forward so perturbations bite
 static double ln_wrap_loss(const void *ctx){
     const LNWrapContext *c = ctx;
-    layernorm_forward(0, c->type, c->x, c->T, c->acts, c->w);
+    layernorm_forward(0, c->type, c->x, 0, c->T, c->acts, c->w);
     double L = 0.0;
     int n = c->ln_out->rows * c->ln_out->cols;
     for (int i = 0; i < n; i++)
@@ -434,7 +434,7 @@ static void check_ln_wrapper(void){
 
     //analytical first: forward fills ln_out + mean/rstd, then wrapper backward,
     //before the sweep clobbers mean/rstd through ln_wrap_loss
-    layernorm_forward(0, LN_ATT, x, T, &acts, &w);
+    layernorm_forward(0, LN_ATT, x, 0, T, &acts, &w);
     layernorm_backward(0, LN_ATT, dx, W, x, &acts, &g, &w);
 
     LNWrapContext c = { x, W, &acts, &w, LN_ATT, ln_out, T };
@@ -484,7 +484,7 @@ static void check_ln_wrapper_final(void){
     TransformerGrads g = {0};
     g.final_ln_gamma = dgamma; g.final_ln_beta = dbeta;
 
-    layernorm_forward(0, LN_FINAL, x, T, &acts, &w);
+    layernorm_forward(0, LN_FINAL, x, 0, T, &acts, &w);
     layernorm_backward(0, LN_FINAL, dx, W, x, &acts, &g, &w);
 
     LNWrapContext c = { x, W, &acts, &w, LN_FINAL, ln_out, T };
@@ -583,7 +583,7 @@ typedef struct {
 static double model_loss(const void *ctx){
     const ModelContext *c = ctx;
     float loss;
-    model_forward(c->acts, c->tokens, c->T, c->w, c->cfg, c->fs, 0);
+    model_forward(c->acts, c->tokens, 0, c->T, c->w, c->cfg, c->fs, 0);
     cross_entropy_loss(&loss, c->scratch_grad, c->acts->logits, c->targets, c->T);
     return (double)loss;
 }
@@ -638,7 +638,7 @@ static void check_model(void){
 
     //analytical: clean forward, loss, zero grads, one backward pass
     float loss;
-    model_forward(acts, tokens, T, w, &cfg, fs, 0);
+    model_forward(acts, tokens, 0, T, w, &cfg, fs, 0);
     cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
     model_grads_zero(g, &cfg);
     model_backward(g, acts, tokens, T, w, &cfg, bs, grad_logits);
@@ -697,7 +697,7 @@ static void check_accum(void){
  
     //one clean forward, both backward passes below read this same acts
     float loss;
-    model_forward(acts, tokens, T, w, &cfg, fs, 0);
+    model_forward(acts, tokens, 0, T, w, &cfg, fs, 0);
     cross_entropy_loss(&loss, grad_logits, acts->logits, targets, T);
  
     //element 0 of each site the accumulation fix touched
