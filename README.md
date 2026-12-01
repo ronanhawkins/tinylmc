@@ -40,6 +40,18 @@ There's a trained model in `checkpoints/slm01` if you just want to try it:
 
 You can swap in the int8 one from `checkpoints/slm01/qint8/` too.
 
+## How it's put together
+
+It's a pretty standard small GPT-style setup, just written by hand.
+
+- **Tokenizer:** splits text into words and keeps the most common words (anything that shows up at least twice, up to 4096 including `<UNK>`). Everything else becomes `<UNK>`.
+- **Embeddings:** each token gets a learned token embedding plus a learned position embedding.
+- **Transformer blocks:** each block does layernorm, then multi-head causal self-attention, then a residual add. After that it does layernorm, a ReLU feed-forward layer and another residual add. So the layernorm comes before each sublayer (pre-LN).
+- **Output:** a final layernorm, then a projection out to the vocab to get the logits.
+- **Training:** cross-entropy loss, then a backward pass I wrote by hand for every layer, then Adam. The grad check is how I know the backward pass is actually right.
+- **Generation:** top-k and temperature sampling. The KV cache keeps the keys and values for tokens it's already seen, so each new token only needs one new row worked out instead of the whole sequence again. That only works until the 64-token context fills up. After that the window slides along and it has to recompute everything.
+- **Matrix maths:** a basic row-major matrix type with plain loops for matmul, softmax, layernorm and so on. The activation buffers get allocated once at full context length and reused, instead of being reallocated every step.
+
 ## Config
 
 All the hyperparameters live in `config.h`. Right now it's really small: 64-dim embeddings, 4 heads, 2 layers, a 64-token context and a vocab of up to 4096 words. If you change the architecture, old checkpoints won't load anymore (it checks the config when loading), so you'll have to retrain.
